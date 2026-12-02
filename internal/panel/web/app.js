@@ -23,6 +23,28 @@
       nav_speedtest: "تست سرعت",
       nav_backups: "پشتیبان‌گیری",
       nav_settings: "تنظیمات",
+      nav_overview: "نمای کلی",
+      nav_test: "تست اتصال",
+      nav_terminal: "ترمینال",
+      nav_manage: "مدیریت",
+      edit_intro: "یک چیز یا همه را عوض کن — تونل یک بار ری‌استارت می‌شود و اگر بالا نیامد برمی‌گردد.",
+      accept_udp: "پذیرش UDP",
+      accept_udp_hint: "UDP را روی پورت‌های عبور حمل کن.",
+      fec_hint: "بسته‌های اضافه افت را جبران می‌کنند. هر دو سر باید یکی باشند.",
+      nothing_changed: "هنوز چیزی عوض نشده.",
+      changes_pending: "تغییراتی هست که ذخیره نشده.",
+      cancel: "لغو",
+      disk: "دیسک",
+      swap: "سواپ",
+      not_configured: "پیکربندی نشده",
+      last_22: "در ۲۲ خوانش آخر",
+      history: "سوابق",
+      restart_all: "ری‌استارت همه",
+      ov_lead: "وضعیت کلی پنل.",
+      ov_traffic: "ترافیک امروز",
+      manage_lead: "سرورها، شبکه‌ها، مصرف و تنظیمات پنل.",
+      terminal_lead: "رویدادهای پنل و ایجنت‌ها، جدیدترین اول.",
+      no_limit: "۰ یعنی بدون محدودیت.",
       help: "راهنما",
       help_lead: "راهنمای کوتاه هر بخش پنل.",
       map: "نقشه زنده",
@@ -297,6 +319,28 @@
       nav_speedtest: "Speed test",
       nav_backups: "Backups",
       nav_settings: "Settings",
+      nav_overview: "Overview",
+      nav_test: "Connection test",
+      nav_terminal: "Terminal",
+      nav_manage: "Manage",
+      edit_intro: "Change one thing or all of them — the tunnel restarts once, and reverts if it will not come back up.",
+      accept_udp: "Accept UDP",
+      accept_udp_hint: "Carry UDP over the forwarded ports.",
+      fec_hint: "Spare packets repair loss. Both ends must match.",
+      nothing_changed: "Nothing changed yet.",
+      changes_pending: "You have unsaved changes.",
+      cancel: "Cancel",
+      disk: "Disk",
+      swap: "Swap",
+      not_configured: "not configured",
+      last_22: "in the last 22 readings",
+      history: "History",
+      restart_all: "Restart all",
+      ov_lead: "Panel at a glance.",
+      ov_traffic: "Traffic today",
+      manage_lead: "Servers, networks, usage and panel settings.",
+      terminal_lead: "Panel and agent events, newest first.",
+      no_limit: "0 is no limit.",
       help: "Help",
       help_lead: "A short guide to every panel section.",
       map: "Live map",
@@ -564,7 +608,7 @@
     lang: localStorage.getItem("g7x.lang") || "fa",
     csrf: "",
     state: null,
-    view: "dashboard",
+    view: "tunnels",
     preset: null,
     es: null,
   };
@@ -622,6 +666,8 @@
     theme: _ic('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" opacity=".45"/>'),
     logout: _ic('<path d="M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8"/><path d="M10 12h11M17.5 8l4 4-4 4"/>'),
     bell: _ic('<path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/>'),
+    edit: _ic('<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z"/>'),
+    copy: _ic('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'),
   };
   const icon = (name) => ICONS[name] || "";
 
@@ -893,7 +939,6 @@
         <div class="main-col">
           <header class="topbar">
             <div class="brand"><span class="logo">${GHOST_SVG}</span><span>Ghost7X<br><small><span id="ver"></span> · <span id="srv-meta"></span></small></span></div>
-            <div class="health-chips" id="health-chips"></div>
             <div class="top-actions">
               <button class="icon-btn" id="bell-btn" type="button" aria-label="${esc(t("events"))}">${icon("bell")}<span class="bell-badge" id="bell-badge" hidden></span></button>
               <button class="icon-btn" id="theme-btn" type="button" aria-label="${esc(t("appearance"))}">${icon("theme")}</button>
@@ -902,16 +947,11 @@
           </header>
           <section class="server-strip" id="server-strip" hidden></section>
           <nav class="nav pill-tabs" id="nav">
-            <button data-view="dashboard">${icon("dashboard")}<span>${esc(t("nav_dashboard"))}</span></button>
-            <button data-view="servers">${icon("servers")}<span>${esc(t("nav_servers"))}</span></button>
+            <button data-view="overview">${icon("dashboard")}<span>${esc(t("nav_overview"))}</span></button>
+            <button data-view="test">${icon("speedtest")}<span>${esc(t("nav_test"))}</span></button>
             <button data-view="tunnels">${icon("tunnels")}<span>${esc(t("nav_tunnels"))}</span></button>
-            <button data-view="networks">${icon("networks")}<span>${esc(t("nav_networks"))}</span></button>
-            <button data-view="speedtest">${icon("speedtest")}<span>${esc(t("nav_speedtest"))}</span></button>
-            <button data-view="usage">${icon("usage")}<span>${esc(t("nav_usage"))}</span></button>
-            <button data-view="logs">${icon("logs")}<span>${esc(t("nav_logs"))}</span></button>
-            <button data-view="health">${icon("health")}<span>${esc(t("nav_health"))}</span></button>
-            <button data-view="settings">${icon("settings")}<span>${esc(t("nav_settings"))}</span></button>
-            <button id="help-btn" type="button">${icon("help")}<span>${esc(t("help"))}</span></button>
+            <button data-view="terminal">${icon("logs")}<span>${esc(t("nav_terminal"))}</span></button>
+            <button data-view="manage">${icon("settings")}<span>${esc(t("nav_manage"))}</span></button>
           </nav>
           <main id="main" class="shell"></main>
         </div>
@@ -924,10 +964,8 @@
       S.view = b.dataset.view;
       paint();
     });
-    const helpBtn = document.getElementById("help-btn");
-    if (helpBtn) helpBtn.addEventListener("click", () => showHelp());
     document.getElementById("logout-top").addEventListener("click", () => doLogout());
-    document.getElementById("bell-btn").addEventListener("click", () => { S.view = "logs"; paint(); });
+    document.getElementById("bell-btn").addEventListener("click", () => { S.view = "terminal"; paint(); });
     const appear = document.getElementById("appear");
     appear.innerHTML = appearancePopover();
     bindAppearance(appear);
@@ -1024,6 +1062,13 @@
   // (model.Server has no disk/swap fields), so they stay out until a Go
   // change adds them. Lives outside #main, so it updates on every paint
   // even while the user is typing in a form.
+  // BackPack SERVER strip: six stat cards in BackPack's exact order —
+  // Processor, Memory, Disk, Swap, Download, Upload — for the panel's
+  // host server (the online exit server, else the first online server).
+  // Disk/Swap/memory totals come from the agent's host stats (Go 0.3.6);
+  // until an agent reports them the card shows "—" / "not configured".
+  // Download/Upload show the live rate from the last usage bucket, the
+  // vertical bars of the last 22 readings and the peak, like BackPack.
   function paintServerStrip() {
     const strip = document.getElementById("server-strip");
     if (!strip || !S.state) return;
@@ -1037,28 +1082,59 @@
     const rxVals = series.map((p) => Number(p.rx) || 0);
     const txVals = series.map((p) => Number(p.tx) || 0);
     const cpu = Math.round(host.cpu_pct || 0), ram = Math.round(host.ram_pct || 0);
+    const memTotalMB = Number(host.mem_total_mb) || 0;
+    const memUsedGiB = memTotalMB ? (ram / 100) * memTotalMB / 1024 : 0;
+    const memTotalGiB = memTotalMB / 1024;
+    const diskPct = host.disk_pct, diskTotalGB = Number(host.disk_total_gb) || 0;
+    const diskUsedGB = diskTotalGB && diskPct != null ? (diskPct / 100) * diskTotalGB : 0;
+    const swapPct = host.swap_pct, swapTotalMB = Number(host.swap_total_mb) || 0;
+    const swapUsedMB = swapTotalMB && swapPct != null ? (swapPct / 100) * swapTotalMB : 0;
+    // Per-minute buckets: rate (Kb/s) of each of the last 22 readings.
+    const bucketDt = (() => {
+      if (series.length < 2) return 60;
+      const dt = (new Date(series[series.length - 1].at).getTime() - new Date(series[series.length - 2].at).getTime()) / 1000;
+      return dt > 0 ? dt : 60;
+    })();
+    const rates = (vals) => vals.slice(-22).map((v) => (v / bucketDt) * 8 / 1000);
+    const rxRates = rates(rxVals), txRates = rates(txVals);
+    const rxNow = rxRates.length ? rxRates[rxRates.length - 1] : 0;
+    const txNow = txRates.length ? txRates[txRates.length - 1] : 0;
+    const rxPeak = rxRates.length ? Math.max(...rxRates) : 0;
+    const txPeak = txRates.length ? Math.max(...txRates) : 0;
+    const fmtKb = (v) => v >= 1000 ? `${(v / 1000).toFixed(1)} Mb/s` : `${Math.round(v)} Kb/s`;
+    const gib = (v) => `${v.toFixed(1)} GiB`;
     strip.innerHTML = `
       <div class="strip-head"><h2>${esc(t("server_strip"))}</h2><span class="hint" dir="ltr">${esc(host.name)} · ${esc(host.address)} · ${esc(host.version || "")}</span></div>
       <div class="srv-grid">
         <div class="card srv-stat">
           <div class="hs-top"><span class="hs-num num">${cpu}<small>%</small></span><span class="hs-label">${esc(t("cpu"))}</span></div>
-          ${segBar(cpu, 24, cpu >= 85 ? "over" : cpu >= 60 ? "hot" : "")}
+          <div class="dashline"></div>
           <div class="hs-sub">${host.load1 != null ? `${esc(t("load"))} ${Number(host.load1).toFixed(2)}` : `${esc(t("up_for"))} ${uptimeStr(host.uptime_sec || 0)}`}</div>
         </div>
         <div class="card srv-stat">
           <div class="hs-top"><span class="hs-num num">${ram}<small>%</small></span><span class="hs-label">${esc(t("ram"))}</span></div>
           ${segBar(ram, 24, ram >= 85 ? "over" : ram >= 60 ? "hot" : "")}
-          <div class="hs-sub">${host.uptime_sec ? `${esc(t("up_for"))} ${uptimeStr(host.uptime_sec)}` : esc(host.version || "—")}</div>
+          <div class="hs-sub">${memTotalMB ? `${gib(memUsedGiB)} / ${gib(memTotalGiB)}` : (host.uptime_sec ? `${esc(t("up_for"))} ${uptimeStr(host.uptime_sec)}` : "—")}</div>
         </div>
         <div class="card srv-stat">
-          <div class="hs-top"><span class="hs-num num" dir="ltr">${bytes(usage.today_rx)}</span><span class="hs-label">${esc(t("download"))}</span></div>
+          <div class="hs-top"><span class="hs-num num">${diskPct != null ? Math.round(diskPct) + "<small>%</small>" : "—"}</span><span class="hs-label">${esc(t("disk"))}</span></div>
+          ${diskPct != null ? segBar(diskPct, 24, diskPct >= 85 ? "over" : diskPct >= 60 ? "hot" : "") : `<div class="dashline"></div>`}
+          <div class="hs-sub">${diskTotalGB ? `${gib(diskUsedGB)} / ${gib(diskTotalGB)}` : "—"}</div>
+        </div>
+        <div class="card srv-stat">
+          <div class="hs-top"><span class="hs-num num">${swapTotalMB ? Math.round(swapPct || 0) + "<small>%</small>" : "0<small>%</small>"}</span><span class="hs-label">${esc(t("swap"))}</span></div>
+          ${swapTotalMB ? segBar(swapPct || 0, 24, (swapPct || 0) >= 85 ? "over" : (swapPct || 0) >= 60 ? "hot" : "") : `<div class="dashline"></div>`}
+          <div class="hs-sub">${swapTotalMB ? `${Math.round(swapUsedMB)} / ${Math.round(swapTotalMB)} MB` : esc(t("not_configured"))}</div>
+        </div>
+        <div class="card srv-stat">
+          <div class="hs-top"><span class="hs-num num" dir="ltr">${fmtKb(rxNow)}</span><span class="hs-label">${esc(t("download"))}</span></div>
           ${rxVals.length ? `<div class="vbars-wrap">${vbars(rxVals)}</div>` : ""}
-          <div class="hs-sub">${esc(t("today_rx"))}</div>
+          <div class="hs-sub">${esc(t("best"))} ${fmtKb(rxPeak)} ${esc(t("last_22"))}</div>
         </div>
         <div class="card srv-stat">
-          <div class="hs-top"><span class="hs-num num" dir="ltr">${bytes(usage.today_tx)}</span><span class="hs-label">${esc(t("upload"))}</span></div>
+          <div class="hs-top"><span class="hs-num num" dir="ltr">${fmtKb(txNow)}</span><span class="hs-label">${esc(t("upload"))}</span></div>
           ${txVals.length ? `<div class="vbars-wrap">${vbars(txVals)}</div>` : ""}
-          <div class="hs-sub">${esc(t("today_tx"))}</div>
+          <div class="hs-sub">${esc(t("best"))} ${fmtKb(txPeak)} ${esc(t("last_22"))}</div>
         </div>
       </div>`;
   }
@@ -1079,18 +1155,7 @@
     const st = S.state;
     if (!st) return;
     const servers = st.servers || [];
-    const tunnels = st.tunnels || [];
-    const online = servers.filter((s) => s.online).length;
-    const up = tunnels.filter((x) => x.status && x.status.state === "up").length;
     const problems = countProblems();
-    const chips = document.getElementById("health-chips");
-    if (chips) {
-      const sCls = !servers.length ? "" : online === servers.length ? "ok" : online === 0 ? "err" : "warn";
-      const tCls = !tunnels.length ? "" : up === tunnels.length ? "ok" : up === 0 ? "err" : "warn";
-      chips.innerHTML = `<span class="chip ${sCls}"><span class="dot"></span>${esc(t("servers_total"))} ${online}/${servers.length}</span>`
-        + `<span class="chip ${tCls}"><span class="dot"></span>${esc(t("tunnels_up"))} ${up}/${tunnels.length}</span>`
-        + (problems ? `<span class="chip err"><span class="dot"></span>${problems} ${esc(t("problems"))}</span>` : "");
-    }
     const meta = document.getElementById("srv-meta");
     if (meta) {
       const host = pickHostServer(servers);
@@ -1100,14 +1165,6 @@
     if (bell) {
       bell.hidden = !problems;
       bell.textContent = problems ? String(problems) : "";
-    }
-    const hb = document.querySelector('#nav button[data-view="health"]');
-    if (hb) {
-      let b = hb.querySelector(".nav-badge");
-      if (problems) {
-        if (!b) { b = document.createElement("span"); b.className = "nav-badge"; hb.appendChild(b); }
-        b.textContent = problems;
-      } else if (b) b.remove();
     }
   }
 
@@ -1128,15 +1185,11 @@
     // (upstream fix 8125b7b). The next paint after blur redraws the view.
     const ae = document.activeElement;
     if (ae && main.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
-    if (S.view === "dashboard") viewDashboard(main);
-    else if (S.view === "servers") viewServers(main);
+    if (S.view === "overview") viewOverview(main);
     else if (S.view === "tunnels") viewTunnels(main);
-    else if (S.view === "networks") viewNetworks(main);
-    else if (S.view === "speedtest") viewSpeedtest(main);
-    else if (S.view === "usage") viewUsage(main);
-    else if (S.view === "logs") viewLogs(main);
-    else if (S.view === "health") viewHealth(main);
-    else viewSettings(main);
+    else if (S.view === "test") viewSpeedtest(main);
+    else if (S.view === "terminal") viewLogs(main);
+    else viewManage(main);
   }
 
   function serverName(id) {
@@ -1205,7 +1258,10 @@
     </svg></div>`;
   }
 
-  function viewDashboard(main) {
+  // Overview: BackPack's first tab — a plain summary and nothing else.
+  // No map, no charts: counts, today's traffic and problems in plain
+  // words. The tunnel list lives on the Tunnels tab, management on Manage.
+  function viewOverview(main) {
     const st = S.state;
     const servers = st.servers || [];
     const tunnels = st.tunnels || [];
@@ -1213,109 +1269,96 @@
     const up = tunnels.filter((x) => x.status && x.status.state === "up").length;
     const usage = st.usage || {};
     const problems = countProblems();
-    const srvCls = !servers.length ? "sc-neutral" : online === servers.length ? "sc-ok" : online === 0 ? "sc-err" : "sc-warn";
-    const tunCls = !tunnels.length ? "sc-neutral" : up === tunnels.length ? "sc-ok" : up === 0 ? "sc-err" : "sc-warn";
-    const prbCls = problems ? "sc-err" : "sc-ok";
-    const upPct = tunnels.length ? Math.round((up / tunnels.length) * 100) : 0;
-    const flowing = tunnels.filter((x) => x.status && x.status.state === "up").length;
-    const seriesVals = (usage.series || []).map((p) => (Number(p.tx) || 0) + (Number(p.rx) || 0));
-    const peakBucket = seriesVals.length ? Math.max(...seriesVals) : 0;
-
+    const probLines = [];
+    tunnels.forEach((x) => {
+      (x.problems || []).forEach((p) => probLines.push(`${x.name}: ${p}`));
+      if (!(x.problems || []).length && x.status && x.status.state === "down") probLines.push(`${x.name}: ${t("st_down")}`);
+    });
+    servers.forEach((s) => { if (!s.online) probLines.push(`${s.name}: ${t("st_down")}`); });
+    if (!servers.length) {
+      main.innerHTML = `
+        <div class="empty-map">
+          <div class="ghost-float">${GHOST_SVG}</div>
+          <h3>${esc(t("empty_servers_title"))}</h3>
+          <p>${esc(t("empty_servers_lead"))}</p>
+          <button class="btn primary" data-goto="manage">${esc(t("add_server"))}</button>
+        </div>`;
+      return;
+    }
     main.innerHTML = `
-      <div class="grid stats">
-        <div class="card stat-card ${srvCls}" data-goto="servers" role="button" tabindex="0">
-          <div class="stat-top"><span class="stat-ico">${icon("servers")}</span><span class="label">${esc(t("servers_total"))}</span></div>
-          <span class="value num">${servers.length}</span>
-          <span class="sub"><span class="dot"></span>${online} ${esc(t("online"))}</span>
+      <section class="card">
+        <h2>${esc(t("nav_overview"))}</h2>
+        <p class="hint">${esc(t("ov_lead"))}</p>
+        <div class="grid stats">
+          <div class="card stat-card" data-goto="tunnels" role="button" tabindex="0">
+            <div class="stat-top"><span class="stat-ico">${icon("tunnels")}</span><span class="label">${esc(t("tunnels_up"))}</span></div>
+            <span class="value num">${up}<small> / ${tunnels.length}</small></span>
+            <span class="sub">${esc(t("servers_total"))}: ${online}/${servers.length} ${esc(t("online"))}</span>
+          </div>
+          <div class="card stat-card" data-goto="tunnels" role="button" tabindex="0">
+            <div class="stat-top"><span class="stat-ico">${icon("usage")}</span><span class="label">${esc(t("ov_traffic"))}</span></div>
+            <span class="value num" dir="ltr">${bytes((Number(usage.today_tx) || 0) + (Number(usage.today_rx) || 0))}</span>
+            <span class="sub" dir="ltr">↓ ${bytes(usage.today_rx)} · ↑ ${bytes(usage.today_tx)}</span>
+          </div>
+          <div class="card stat-card" data-goto="terminal" role="button" tabindex="0">
+            <div class="stat-top"><span class="stat-ico">${icon("health")}</span><span class="label">${esc(t("problems"))}</span></div>
+            <span class="value num">${problems}</span>
+            <span class="sub">${problems ? esc(t("problems")) : esc(t("all_ok"))}</span>
+          </div>
         </div>
-        <div class="card stat-card ${tunCls}" data-goto="tunnels" role="button" tabindex="0">
-          <div class="stat-top"><span class="stat-ico">${icon("tunnels")}</span><span class="label">${esc(t("tunnels_up"))}</span></div>
-          <span class="value num">${up}<small> / ${tunnels.length}</small></span>
-          <span class="sub">${esc(t("uptime"))}: ${Math.floor((st.info && st.info.uptime_sec || 0) / 60)}m</span>
-          ${segBar(upPct, 24, up === tunnels.length ? "" : up === 0 ? "over" : "hot")}
-        </div>
-        <div class="card stat-card sc-ok" data-goto="usage" role="button" tabindex="0">
-          <div class="stat-top"><span class="stat-ico">${icon("usage")}</span><span class="label">${esc(t("today_tx"))} / ${esc(t("today_rx"))}</span></div>
-          <span class="value num" dir="ltr">${bytes(usage.today_tx)}</span>
-          <span class="sub" dir="ltr">↓ ${bytes(usage.today_rx)}</span>
-          ${seriesVals.length ? `<div class="vbars-wrap">${vbars(seriesVals)}</div><span class="sub">${esc(t("best"))} ${bytes(peakBucket)} · ${seriesVals.length} ${esc(t("readings"))}</span>` : ""}
-        </div>
-        <div class="card stat-card ${prbCls}" data-goto="health" role="button" tabindex="0">
-          <div class="stat-top"><span class="stat-ico">${icon("health")}</span><span class="label">${esc(t("problems"))}</span></div>
-          <span class="value num">${problems}</span>
-          <span class="sub"><span class="dot"></span>${problems ? esc(t("problems")) : esc(t("all_ok"))}</span>
-        </div>
-      </div>
-
-      <section class="card map-card mt">
-        <div class="map-head"><h2>${esc(t("map"))}</h2><span class="chip ok"><span class="dot"></span>${esc(t("live_now"))}</span><p class="hint">${esc(t("map_lead"))}</p></div>
-        <div class="map-stats">
-          <div class="map-stat"><span class="k">${esc(t("map_throughput"))}</span><b class="num" dir="ltr">${throughputNow(usage)}</b></div>
-          <div class="map-stat"><span class="k">${esc(t("map_flowing"))}</span><b class="num">${flowing}/${tunnels.length}</b></div>
-          <div class="map-stat"><span class="k">${esc(t("map_online"))}</span><b class="num">${online}/${servers.length}</b></div>
-        </div>
-        ${liveMap(servers, tunnels)}
-        <div class="map-legend">
-          <span><span class="dot up"></span>${esc(t("legend_flowing"))}</span>
-          <span><span class="dot down"></span>${esc(t("legend_broken"))}</span>
-          <span><span class="dot off"></span>${esc(t("legend_stopped"))}</span>
-          <span><span class="dot degraded"></span>${esc(t("st_degraded"))}</span>
-          <span class="click-hint">${esc(t("map_click_hint"))}</span>
-        </div>
-      </section>
-
-      <div class="grid cols-2 mt">
-        <section class="card">
-          <div class="map-head"><h2>${esc(t("tunnels"))}</h2><button class="btn small" data-goto="tunnels">${esc(t("view_all"))}</button></div>
-          ${tunnelCards(tunnels, true)}
-        </section>
-        <section class="card">
-          <h2>${esc(t("traffic_24h"))}</h2>
-          ${sparkline(usage.series)}
-          <h3 class="mt">${esc(t("events"))}</h3>
-          ${eventsList(st.events || [])}
-        </section>
-      </div>`;
-
-    wireTunnelActions(main);
-    wireMap(main);
+        ${probLines.length ? `<h3 class="mt">${esc(t("problems"))}</h3><ul class="events">${probLines.map((p) => `<li><span>${esc(p)}</span></li>`).join("")}</ul>` : `<p class="hint mt">${esc(t("all_ok"))}</p>`}
+        <div class="row-actions mt"><button class="btn" id="ov-diagnose">${esc(t("diagnose"))}</button>
+        <button class="btn" data-goto="tunnels">${esc(t("view_all"))} · ${esc(t("tunnels"))}</button></div>
+      </section>`;
+    const dg = document.getElementById("ov-diagnose");
+    if (dg) dg.addEventListener("click", async () => {
+      try { await api("POST", "/api/health/diagnose", {}); toast(t("diagnose_started"), "ok"); setTimeout(refresh, 1500); }
+      catch (e) { toast(e.message, "error"); }
+    });
   }
 
-  function tunnelCard(x, compact) {
+  // Tunnel card, BackPack's exact layout: name + exit location, loss +
+  // Online, transport/direction/profile badges + ports + Live dropdown,
+  // big ms + green sparkline on a dotted grid, "X · up Y", "IP · port",
+  // quota row ("X / ∞" + segbar + pencil), "↓ ↑" + four icon buttons.
+  // Problems stay in plain words above the quota row.
+  function tunnelCard(x) {
     const s = x.status || {};
     const state = s.state || "down";
     const cardCls = state === "up" ? "is-up" : state === "degraded" || state === "connecting" ? "is-degraded" : "is-down";
-    const routeCls = state === "up" ? "" : state === "degraded" || state === "connecting" ? "degraded" : "down";
     const used = (Number(x.month_tx) || 0) + (Number(x.month_rx) || 0);
     const qgb = Number((x.options || {}).quota_gb) || 0;
     const qbytes = qgb * 1e9;
     const pct = qbytes > 0 ? Math.min(100, Math.round((used / qbytes) * 100)) : 0;
     const probs = (x.problems || []).length ? `<div class="err">${esc(x.problems.join(" · "))}</div>` : "";
     const down = s.down_reason ? `<div class="hint">${esc(t("down_reason"))}: ${esc(s.down_reason)}</div>` : "";
+    const exitSrv = (S.state.servers || []).find((v) => v.id === x.exit) || {};
     const entrySrv = (S.state.servers || []).find((v) => v.id === x.entry) || {};
     const addr = entrySrv.public_ip || entrySrv.address || "";
     const upMin = s.since ? Math.max(0, Math.round((Date.now() - new Date(s.since).getTime()) / 60000)) : 0;
     const totalBytes = (Number(s.tx_bytes) || 0) + (Number(s.rx_bytes) || 0);
+    const profile = (x.options || {}).profile || "";
     const badges = `<span class="tp-badge hot">${esc((s.active_transport || x.transport || "").toUpperCase())}</span>`
       + (x.direction === "reverse"
         ? `<span class="tp-badge">${esc(t("reverse").toUpperCase())}</span>`
-        : `<span class="tp-badge">${esc(t("direct").toUpperCase())}</span>`);
+        : `<span class="tp-badge">${esc(t("direct").toUpperCase())}</span>`)
+      + (profile && profile !== "balanced" ? `<span class="tp-badge">${esc(profile.toUpperCase())}</span>` : "");
     const ports = (x.forwards || []).map((f) => f.listen_port).join(", ");
-    const quota = qbytes > 0
-      ? `<div class="quota-seg">${segBar(pct, 24, pct >= 100 ? "over" : pct >= 80 ? "hot" : "")}<div class="ic-row"><span class="k">${esc(t("quota"))}</span><span class="v num" dir="ltr">${pct}% · ${bytes(used)} / ${bytes(qbytes)}</span></div><div class="ic-row"><span class="k">↓ / ↑</span><span class="v num" dir="ltr">${bytes(x.month_rx)} / ${bytes(x.month_tx)}</span></div></div>`
-      : "";
+    const quotaLabel = qbytes > 0 ? `${bytes(used)} / ${bytes(qbytes)}` : `${bytes(used)} / ∞`;
+    const firstPort = (x.forwards || [])[0] ? (x.forwards || [])[0].listen_port : "";
+    const entryAddr = addr && firstPort ? `${addr}:${firstPort}` : addr;
     return `<article class="card item-card ${cardCls}">
       <div class="ic-head">
-        <div class="ic-title">${esc(x.name)}
-          <span class="route ${routeCls}"><span>${esc(serverName(x.entry))}</span><span class="rt"></span><span>${esc(serverName(x.exit))}</span></span>
+        <div class="ic-title"><span class="srv-glyph">${GHOST_SVG}</span><span>${esc(x.name)}</span>
+          <span class="hint">${esc(serverName(x.exit))}${exitSrv.address ? ` · ${esc(exitSrv.address)}` : ""}</span>
         </div>
         <div class="ic-head-right">
           ${s.loss_pct != null ? `<span class="loss num" dir="ltr">${Number(s.loss_pct).toFixed(1)}%</span>` : ""}
-          ${badge(state)}
+          <span class="live-dot ${state === "up" ? "up" : "down"}"></span><span>${esc(state === "up" ? t("online") : (t("st_" + state) || state))}</span>
         </div>
       </div>
-      <div class="bp-badges">${badges}${ports ? `<span class="bp-ports" dir="ltr">${esc(ports)}</span>` : ""}${state === "up" ? `<span class="live-ind"><span class="dot"></span>${esc(t("live_now"))}</span>` : ""}<select class="live-select ${x.enabled ? "live" : "paused"}" data-live="${esc(x.id)}" aria-label="${esc(t("live"))}"><option value="live"${x.enabled ? " selected" : ""}>${esc(t("live"))}</option><option value="paused"${x.enabled ? "" : " selected"}>${esc(t("paused"))}</option></select></div>
-      <div class="bp-lat">
+      <div class="bp-badges">${badges}${ports ? `<span class="bp-ports" dir="ltr">${esc(ports)}</span>` : ""}<select class="live-select ${x.enabled ? "live" : "paused"}" data-live="${esc(x.id)}" aria-label="${esc(t("live"))}"><option value="live"${x.enabled ? " selected" : ""}>${esc(t("live"))}</option><option value="paused"${x.enabled ? "" : " selected"}>${esc(t("paused"))}</option></select></div>
+      <div class="bp-lat dots">
         <div class="bp-lat-num">
           <span class="num" dir="ltr">${s.rtt_ms ? Number(s.rtt_ms).toFixed(1) : "—"}<small>${s.rtt_ms ? " ms" : " " + esc(t("no_ping"))}</small></span>
           <span class="bp-sub" dir="ltr">${bytes(totalBytes)}${upMin ? " · " + esc(t("up_for")) + " " + upMin + "m" : ""}</span>
@@ -1324,27 +1367,43 @@
         ${rttSparkline(x.id, s.rtt_ms, state)}
       </div>
       ${probs}${down}
-      <div class="ic-rows">
-        <div class="ic-row"><span class="k">${esc(t("transport"))}</span><span class="v">${esc(s.active_transport || x.transport)}${x.direction === "reverse" ? ` (${esc(t("reverse"))})` : ""}</span></div>
-        <div class="ic-row"><span class="k">${esc(t("conns"))}</span><span class="v num">${Number(s.conns) || 0}</span></div>
-        ${compact ? "" : `<div class="ic-row"><span class="k">${esc(t("forwards"))}</span><span class="v" dir="ltr">${esc((x.forwards || []).map((f) => f.listen_port).join(", ")) || "—"}</span></div>
-        <div class="ic-row"><span class="k">${esc(t("today_tx"))} / ${esc(t("today_rx"))}</span><span class="v num" dir="ltr">${bytes(x.today_tx)} / ${bytes(x.today_rx)}</span></div>`}
+      <div class="quota-row">
+        <span class="num" dir="ltr">${esc(quotaLabel)}</span>
+        ${segBar(pct, 24, pct >= 100 ? "over" : pct >= 80 ? "hot" : "")}
+        <button class="icon-btn" data-act="edit" data-id="${esc(x.id)}" title="${esc(t("edit_tunnel"))}" aria-label="${esc(t("edit_tunnel"))}">${icon("edit")}</button>
       </div>
-      ${quota}
       <div class="ic-foot">
-        <button class="btn small" data-act="toggle" data-id="${esc(x.id)}">${esc(t("toggle"))}</button>
-        <button class="btn small" data-act="restart" data-id="${esc(x.id)}">${esc(t("restart"))}</button>
-        <button class="btn small" data-act="speed" data-id="${esc(x.id)}">${esc(t("speedtest"))}</button>
-        ${compact ? "" : `<button class="btn small" data-act="edit" data-id="${esc(x.id)}">${esc(t("edit_tunnel"))}</button>
-        <button class="btn small" data-act="logs" data-id="${esc(x.id)}">${esc(t("logs"))}</button>
-        <button class="btn small danger" data-act="delete" data-id="${esc(x.id)}">${esc(t("remove"))}</button>`}
+        <span class="num" dir="ltr">↓ ${bytes(x.month_rx)} · ↑ ${bytes(x.month_tx)}</span>
+        <span class="foot-btns">
+          <button class="icon-btn" data-act="edit" data-id="${esc(x.id)}" title="${esc(t("edit_tunnel"))}" aria-label="${esc(t("edit_tunnel"))}">${icon("edit")}</button>
+          <button class="icon-btn" data-act="copyaddr" data-id="${esc(x.id)}" data-addr="${esc(entryAddr)}" title="${esc(t("copy"))}" aria-label="${esc(t("copy"))}">${icon("copy")}</button>
+          <button class="icon-btn" data-act="speed" data-id="${esc(x.id)}" title="${esc(t("speedtest"))}" aria-label="${esc(t("speedtest"))}">${icon("speedtest")}</button>
+          <button class="icon-btn" data-act="menu" data-id="${esc(x.id)}" title="…" aria-label="…">…</button>
+        </span>
       </div>
     </article>`;
   }
 
-  function tunnelCards(tunnels, compact) {
+  function tunnelCards(tunnels) {
     if (!tunnels.length) return `<p class="hint">${esc(t("no_tunnels"))}</p>`;
-    return `<div class="cards">${tunnels.map((x) => tunnelCard(x, compact)).join("")}</div>`;
+    return `<div class="cards">${tunnels.map((x) => tunnelCard(x)).join("")}</div>`;
+  }
+
+  // "More" menu of a tunnel card: the actions that do not fit as icons,
+  // as plain text buttons (toggle / restart / logs / delete).
+  function showTunnelMenu(id) {
+    const x = (S.state.tunnels || []).find((v) => v.id === id);
+    if (!x) return;
+    const close = modal(`<h2>${esc(x.name)}</h2>
+      <div class="row-actions">
+        <button class="btn" data-act="toggle" data-id="${esc(id)}">${esc(t("toggle"))}</button>
+        <button class="btn" data-act="restart" data-id="${esc(id)}">${esc(t("restart"))}</button>
+        <button class="btn" data-act="logs" data-id="${esc(id)}">${esc(t("logs"))}</button>
+        <button class="btn danger" data-act="delete" data-id="${esc(id)}">${esc(t("remove"))}</button>
+      </div>`);
+    const root = document.getElementById("modal-root");
+    wireTunnelActions(root);
+    root.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => close()));
   }
 
   function eventsList(evs) {
@@ -1375,11 +1434,16 @@
           else if (act === "restart") await api("POST", `/api/tunnels/${encodeURIComponent(id)}/restart`, {});
           else if (act === "speed") {
             S.preset = id;
-            S.view = "speedtest";
+            S.view = "test";
             paint();
             return;
           } else if (act === "edit") {
             return openTunnelEdit(id);
+          } else if (act === "copyaddr") {
+            copyText(b.dataset.addr || "", b);
+            return;
+          } else if (act === "menu") {
+            return showTunnelMenu(id);
           }
           else if (act === "logs") return showLogs(id);
           else if (act === "delete") {
@@ -1418,30 +1482,30 @@
     return out;
   }
 
-  // BackPack-style edit dialog: labelled toggle rows (FEC, adaptive FEC,
-  // Smart Path), a performance preset with a one-line explanation of the
-  // chosen option (Kariz wizard style), and a folded "More options".
-  // Only fields the PUT endpoint accepts are shown: there is no Accept-UDP
-  // switch (UDP is per-forward, in the protocol column) and no MTU field
-  // (MTU comes from the profile; MSS is the exposed knob). Entry/exit
-  // stay fixed here — moving a tunnel means deleting and recreating it.
+  // BackPack-style edit dialog, in BackPack's order: header + intro line,
+  // Accept UDP, performance preset, MSS, FEC, Bandwidth | Quota, the
+  // forwarded ports, then a folded "More options". Only fields the PUT
+  // endpoint accepts are shown: no Auto MTU, no Stealth switch and no Max
+  // connections (the API has no such fields). Accept UDP is real: it
+  // rewrites every forward's protocol on save (on -> "both", off ->
+  // "tcp"). Entry/exit stay fixed here — moving a tunnel means deleting
+  // and recreating it.
   function openTunnelEdit(id) {
     const cur = (S.state.tunnels || []).find((x) => x.id === id);
     if (!cur) return;
     const o = cur.options || {};
     const opt = (v, label) => `<option value="${v}"${(o.profile || "") === v ? " selected" : ""}>${label}</option>`;
     const num = (v) => (v === undefined || v === null ? "" : String(v));
-    const close = modal(`<h2>${esc(t("edit_tunnel"))} · ${esc(cur.name)}</h2>
-      <p class="hint">${esc(serverName(cur.entry))} → ${esc(serverName(cur.exit))}</p>
+    const entrySrv = (S.state.servers || []).find((v) => v.id === cur.entry) || {};
+    const entryAddr = entrySrv.public_ip || entrySrv.address || "";
+    const udpOn = (cur.forwards || []).some((f) => f.protocol === "both" || f.protocol === "udp");
+    const close = modal(`<div class="te-head">
+      <div><h2>${esc(cur.name)}</h2><p class="hint">${esc(cur.transport)} · ${esc(cur.direction)}${entryAddr ? ` · ${esc(entryAddr)}` : ""}${cur.carrier_port ? `:${cur.carrier_port}` : ""}</p></div>
+      <button class="btn small" type="button" id="te-history">${esc(t("history"))}</button>
+    </div>
+    <p class="hint">${esc(t("edit_intro"))}</p>
       <form id="te-form">
-        <div class="row">
-          <label class="field"><span>${esc(t("name"))}</span><input id="te-name" maxlength="48" value="${esc(cur.name)}" required></label>
-          <label class="field"><span>${esc(t("transport"))}</span><select id="te-transport">${TRANSPORTS.map((x) => `<option value="${x}"${x === cur.transport ? " selected" : ""}>${x}</option>`).join("")}</select></label>
-          <label class="field"><span>${esc(t("direction"))}</span><select id="te-direction"><option value="direct"${cur.direction !== "reverse" ? " selected" : ""}>${esc(t("direct"))}</option><option value="reverse"${cur.direction === "reverse" ? " selected" : ""}>${esc(t("reverse"))}</option></select></label>
-          <label class="field"><span>${esc(t("carrier_port"))}</span><input id="te-port" type="number" min="0" max="65535" dir="ltr" value="${num(cur.carrier_port)}"></label>
-          <label class="field"><span>${esc(t("smart_group") || "Smart group")}</span><input id="te-group" dir="ltr" value="${esc(cur.smart_group || "")}"></label>
-        </div>
-        <p class="hint" id="te-transport-hint" hidden></p>
+        <label class="trow"><span>${esc(t("accept_udp"))}<small>${esc(t("accept_udp_hint"))}</small></span><input type="checkbox" id="te-udp"${udpOn ? " checked" : ""}></label>
         <label class="field"><span>${esc(t("profile"))}</span>
           <select id="te-profile">
             ${opt("balanced", t("profile_balanced"))}
@@ -1450,23 +1514,31 @@
           </select></label>
         <p class="hint" id="te-profile-hint"></p>
         <p class="err" id="te-profile-warn" hidden></p>
-        <label class="trow"><span>${esc(t("fec"))}</span><input type="checkbox" id="te-fec"${o.fec ? " checked" : ""}></label>
+        <label class="field"><span>${esc(t("mss"))}</span><input id="te-mss" type="number" min="0" dir="ltr" value="${num(o.mss)}"></label>
+        <p class="hint">${esc(t("mss_hint"))}</p>
+        <label class="trow"><span>${esc(t("fec"))}<small>${esc(t("fec_hint"))}</small></span><input type="checkbox" id="te-fec"${o.fec ? " checked" : ""}></label>
         <label class="trow"><span>${esc(t("adaptive_fec"))}</span><input type="checkbox" id="te-afec"${o.adaptive_fec ? " checked" : ""}></label>
-        <label class="trow"><span>${esc(t("smart_path"))}<small>${esc(t("smart_path_hint"))}</small></span><input type="checkbox" id="te-smart"${o.smart_path ? " checked" : ""}></label>
         <div class="row">
-          <label class="field"><span>${esc(t("duplicate"))} (0–3)</span><input id="te-dup" type="number" min="0" max="3" dir="ltr" value="${num(o.duplicate)}"></label>
           <label class="field"><span>${esc(t("rate_mbps"))}</span><input id="te-rate" type="number" min="0" step="0.1" dir="ltr" value="${num(o.rate_limit_mbps)}"></label>
           <label class="field"><span>${esc(t("quota_gb"))}</span><input id="te-quota" type="number" min="0" step="0.1" dir="ltr" value="${num(o.quota_gb)}"></label>
-          <label class="field"><span>${esc(t("restart_every"))}</span><input id="te-restart" type="number" min="0" dir="ltr" value="${num(o.restart_every_minutes)}"></label>
-          <label class="field"><span>${esc(t("mss"))}</span><input id="te-mss" type="number" min="0" dir="ltr" value="${num(o.mss)}"></label>
         </div>
-        <p class="hint">${esc(t("mss_hint"))}</p>
+        <p class="hint">${esc(t("no_limit"))}</p>
         <h3>${esc(t("forwards"))}</h3>
         <p class="hint">${esc(t("udp_note"))}</p>
         <div id="te-fw-list"></div>
         <button type="button" class="btn small" id="te-fw-add">${esc(t("add_forward"))}</button>
         <details class="more-opt"><summary>${esc(t("more_options"))}</summary>
           <div class="row">
+            <label class="field"><span>${esc(t("name"))}</span><input id="te-name" maxlength="48" value="${esc(cur.name)}" required></label>
+            <label class="field"><span>${esc(t("transport"))}</span><select id="te-transport">${TRANSPORTS.map((x) => `<option value="${x}"${x === cur.transport ? " selected" : ""}>${x}</option>`).join("")}</select></label>
+            <label class="field"><span>${esc(t("direction"))}</span><select id="te-direction"><option value="direct"${cur.direction !== "reverse" ? " selected" : ""}>${esc(t("direct"))}</option><option value="reverse"${cur.direction === "reverse" ? " selected" : ""}>${esc(t("reverse"))}</option></select></label>
+            <label class="field"><span>${esc(t("carrier_port"))}</span><input id="te-port" type="number" min="0" max="65535" dir="ltr" value="${num(cur.carrier_port)}"></label>
+            <label class="field"><span>${esc(t("smart_group") || "Smart group")}</span><input id="te-group" dir="ltr" value="${esc(cur.smart_group || "")}"></label>
+          </div>
+          <p class="hint" id="te-transport-hint" hidden></p>
+          <div class="row">
+            <label class="field"><span>${esc(t("duplicate"))} (0–3)</span><input id="te-dup" type="number" min="0" max="3" dir="ltr" value="${num(o.duplicate)}"></label>
+            <label class="field"><span>${esc(t("restart_every"))}</span><input id="te-restart" type="number" min="0" dir="ltr" value="${num(o.restart_every_minutes)}"></label>
             <label class="field"><span>${esc(t("mimicry"))}</span><select id="te-mimicry">${["none", "chrome", "instagram", "whatsapp"].map((x) => `<option value="${x}"${(o.mimicry || "none") === x ? " selected" : ""}>${x}</option>`).join("")}</select></label>
             <label class="field"><span>${esc(t("rotate_seconds"))}</span><input id="te-rotate" type="number" min="0" dir="ltr" value="${num(o.rotate_seconds)}"></label>
             <label class="field"><span>${esc(t("time_key_seconds"))}</span><input id="te-timekey" type="number" min="0" dir="ltr" value="${num(o.time_key_seconds)}"></label>
@@ -1475,6 +1547,7 @@
             <label class="field"><span>${esc(t("ws_host"))}</span><input id="te-wshost" dir="ltr" value="${esc(o.ws_host || "")}"></label>
             <label class="field"><span>${esc(t("fallbacks") || "Fallbacks")}</span><input id="te-fallbacks" dir="ltr" placeholder="wss-mux, quic" value="${esc((cur.fallbacks || []).join(", "))}"></label>
           </div>
+          <label class="trow"><span>${esc(t("smart_path"))}<small>${esc(t("smart_path_hint"))}</small></span><input type="checkbox" id="te-smart"${o.smart_path ? " checked" : ""}></label>
           <label class="trow"><span>${esc(t("sealed_quic"))}</span><input type="checkbox" id="te-sealed"${o.sealed_quic ? " checked" : ""}></label>
           <label class="trow"><span>${esc(t("health_probe"))}</span><input type="checkbox" id="te-probe"${o.health_probe ? " checked" : ""}></label>
           <label class="trow"><span>${esc(t("speedtest"))}</span><input type="checkbox" id="te-speed"${o.speedtest ? " checked" : ""}></label>
@@ -1482,7 +1555,9 @@
         <p class="err" id="te-err" hidden></p>
         <pre id="te-pre" hidden></pre>
         <div class="row-actions mt">
+          <span class="hint" id="te-status">${esc(t("nothing_changed"))}</span>
           <button class="btn" type="button" id="te-check">${esc(t("preflight"))}</button>
+          <button class="btn" type="button" id="te-cancel">${esc(t("cancel"))}</button>
           <button class="btn primary" type="submit">${esc(t("save_changes"))}</button>
         </div>
       </form>`, true);
@@ -1503,8 +1578,13 @@
       fwList.appendChild(div);
     };
     (cur.forwards || []).forEach((f) => addRow(f.listen_port, f.protocol, (f.backends || []).join(", ")));
-    if (!cur.forwards || !cur.forwards.length) addRow("8080", "tcp", "127.0.0.1:80");
+    if (!cur.forwards || !cur.forwards.length) addRow("443", "both", "127.0.0.1:443");
     document.getElementById("te-fw-add").addEventListener("click", () => addRow("", "tcp", ""));
+    document.getElementById("te-history").addEventListener("click", () => showLogs(id));
+    document.getElementById("te-cancel").addEventListener("click", () => close());
+    const dirty = () => { const s = document.getElementById("te-status"); if (s) s.textContent = t("changes_pending"); };
+    form.addEventListener("input", dirty);
+    form.addEventListener("change", dirty);
     const tsel = document.getElementById("te-transport");
     const tdir = document.getElementById("te-direction");
     const thint = document.getElementById("te-transport-hint");
@@ -1550,11 +1630,15 @@
     document.getElementById("te-dup").addEventListener("change", syncProfileWarn);
     syncProfile();
     const readDraft = () => {
-      const forwards = [...fwList.querySelectorAll(".fw")].map((d) => ({
+      let forwards = [...fwList.querySelectorAll(".fw")].map((d) => ({
         listen_port: Number(d.querySelector(".fw-port").value) || 0,
         protocol: d.querySelector(".fw-proto").value,
         backends: d.querySelector(".fw-back").value.split(",").map((x) => x.trim()).filter(Boolean),
       })).filter((f) => f.listen_port > 0);
+      // Accept UDP is a tunnel-level switch: when it changed, rewrite
+      // every forward's protocol (on -> "both", off -> "tcp").
+      const udpNow = document.getElementById("te-udp").checked;
+      if (udpNow !== udpOn) forwards = forwards.map((f) => ({ ...f, protocol: udpNow ? "both" : "tcp" }));
       return tunnelPutBody(cur, {
         name: document.getElementById("te-name").value.trim(),
         transport: tsel.value,
@@ -1695,8 +1779,8 @@
     const kinds = ["", "server", "tunnel", "panel", "auth"];
     main.innerHTML = `
       <section class="card">
-        <h2>${esc(t("nav_logs"))}</h2>
-        <p class="hint">${esc(t("logs_lead"))}</p>
+        <h2>${esc(t("nav_terminal"))}</h2>
+        <p class="hint">${esc(t("terminal_lead"))}</p>
         <div class="row">
           <label class="field"><span>${esc(t("filter"))}</span>
             <select id="l-kind">${kinds.map((k) => `<option value="${k}">${esc(k || t("all"))}</option>`).join("")}</select></label>
@@ -1719,53 +1803,6 @@
     };
     main.querySelector("#l-kind").addEventListener("change", load);
     main.querySelector("#l-refresh").addEventListener("click", load);
-    load();
-  }
-
-  // ---- health -----------------------------------------------------------
-
-  function viewHealth(main) {
-    main.innerHTML = `
-      <section class="card">
-        <h2>${esc(t("nav_health"))}</h2>
-        <p class="hint">${esc(t("health_lead"))}</p>
-        <div class="row">
-          <button class="btn" id="h-refresh">${esc(t("refresh"))}</button>
-          <button class="btn primary" id="h-diagnose">${esc(t("diagnose"))}</button>
-        </div>
-        <p class="hint mt">${esc(t("diagnose_lead"))}</p>
-        <div id="h-body" class="mt"><p class="hint">${esc(t("loading"))}</p></div>
-      </section>`;
-
-    const body = main.querySelector("#h-body");
-    const load = async () => {
-      let data;
-      try { data = await api("GET", "/api/health"); } catch (e) { body.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-      const rows = (data.tunnels || []).map((x) => {
-        const checks = ((x.health && x.health.checks) || []).map((c) =>
-          `<span class="check ${c.ok ? "ok" : "bad"}">${c.ok ? "✓" : "✗"} ${esc(c.name)}</span>`).join(" ");
-        return `<tr>
-          <td>${esc(x.name)}</td>
-          <td>${badge(x.state || "down")}</td>
-          <td>${esc(x.transport || "—")}${x.active ? "" : ` <span class="hint">(${esc(t("down"))})</span>`}</td>
-          <td dir="ltr">${x.rtt_ms ? `${esc(x.rtt_ms)} ms` : "—"}</td>
-          <td dir="ltr">${x.loss_pct ? `${esc(x.loss_pct)}%` : "—"}</td>
-          <td>${checks || `<span class="hint">—</span>`}</td>
-        </tr>`;
-      }).join("");
-      body.innerHTML = rows ? `<div style="overflow:auto"><table>
-        <thead><tr><th>${esc(t("tunnel"))}</th><th>${esc(t("state"))}</th><th>${esc(t("transport"))}</th>
-        <th>${esc(t("rtt"))}</th><th>${esc(t("loss"))}</th><th>${esc(t("checks"))}</th></tr></thead>
-        <tbody>${rows}</tbody></table></div>` : `<p class="hint">${esc(t("no_tunnels"))}</p>`;
-    };
-    main.querySelector("#h-refresh").addEventListener("click", load);
-    main.querySelector("#h-diagnose").addEventListener("click", async () => {
-      try {
-        await api("POST", "/api/health/diagnose", {});
-        toast(t("diagnose_started"), "ok");
-        setTimeout(load, 1500);
-      } catch (e) { toast(e.message, "error"); }
-    });
     load();
   }
 
@@ -1921,10 +1958,14 @@
     const canCreate = servers.length >= 2;
 
     main.innerHTML = `
-      <section class="card">
-        <h2>${esc(t("tunnels"))}</h2>
-        ${tunnelCards(tunnels, false)}
-      </section>
+      <div class="view-head">
+        <h2>${esc(t("tunnels"))} <span class="count-badge">${tunnels.length}</span></h2>
+        <span class="head-btns">
+          <button class="btn" id="tun-restart-all">${esc(t("restart_all"))}</button>
+          <button class="btn primary" id="tun-add">${esc(t("new_tunnel"))}</button>
+        </span>
+      </div>
+      ${tunnelCards(tunnels)}
 
       <section class="card mt">
         <h2>${esc(t("new_tunnel"))}</h2>
@@ -1958,6 +1999,19 @@
       </section>`;
 
     wireTunnelActions(main);
+    const addBtn = document.getElementById("tun-add");
+    if (addBtn) addBtn.addEventListener("click", () => {
+      const f = document.getElementById("tun-form");
+      if (f) f.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    const raBtn = document.getElementById("tun-restart-all");
+    if (raBtn) raBtn.addEventListener("click", async () => {
+      try {
+        for (const x of tunnels) await api("POST", `/api/tunnels/${encodeURIComponent(x.id)}/restart`, {});
+        toast(t("restart_all"), "ok");
+        await refresh();
+      } catch (e) { toast(e.message, "error"); }
+    });
     if (!canCreate) return;
 
     const list = document.getElementById("fw-list");
@@ -1975,7 +2029,7 @@
       div.querySelector("button").addEventListener("click", () => div.remove());
       list.appendChild(div);
     };
-    addRow("8080", "tcp", "127.0.0.1:80");
+    addRow("443", "both", "127.0.0.1:443");
     document.getElementById("fw-add").addEventListener("click", () => addRow("", "tcp", ""));
 
     const tsel = document.getElementById("t-transport");
@@ -2380,133 +2434,23 @@
     } catch { /* ignore */ }
   }
 
-  // ---- live map ---------------------------------------------------------
-
-  function liveMap(servers, tunnels) {
-    if (!servers.length) return `<div class="empty-map">
-      <div class="ghost-float">${GHOST_SVG}</div>
-      <h3>${esc(t("empty_servers_title"))}</h3>
-      <p>${esc(t("empty_servers_lead"))}</p>
-      <button class="btn primary" data-goto="servers">${esc(t("add_server"))}</button>
-    </div>`;
-    const W = 760;
-    const colR = servers.filter((s) => s.role === "entry");
-    const colL = servers.filter((s) => s.role === "exit");
-    const colM = servers.filter((s) => !s.role || s.role === "both");
-    const rows = Math.max(colR.length, colL.length, colM.length, 1);
-    const H = Math.max(240, 84 + rows * 74);
-    const pos = new Map();
-    const place = (list, x) => {
-      list.forEach((s, i) => {
-        const y = list.length === 1 ? H / 2 : 62 + (i * (H - 124)) / (list.length - 1);
-        pos.set(s.id, { x, y, s });
-      });
-    };
-    place(colR, 648);
-    place(colM, 380);
-    place(colL, 112);
-    const trails = tunnels.map((x) => {
-      const a = pos.get(x.entry), b = pos.get(x.exit);
-      if (!a || !b || a === b) return "";
-      const st = (x.status || {}).state || "down";
-      const cls = st === "up" ? "up" : st === "degraded" || st === "connecting" ? "degraded" : st === "stopped" || st === "paused" ? "off" : "down";
-      const d = `M ${a.x} ${a.y} C ${a.x - 110} ${a.y}, ${b.x + 110} ${b.y}, ${b.x} ${b.y}`;
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      const pulse = cls === "up"
-        ? `<circle r="3.5" fill="#4cc38a"><animateMotion dur="2.6s" repeatCount="indefinite" path="${d}"/></circle>`
-        : cls === "down"
-        ? `<circle r="3.5" fill="#e5484d"><animateMotion dur="3.4s" repeatCount="indefinite" path="${d}"/></circle>` : "";
-      return `<path d="${d}" class="map-trail-hit" data-tunnel="${esc(x.id)}"><title>${esc(x.name)}</title></path>`
-        + `<path d="${d}" class="map-trail ${cls}" data-tunnel="${esc(x.id)}"/>${pulse}`
-        + `<text x="${mx}" y="${my - 8}" class="map-label" text-anchor="middle">${esc(x.name)}</text>`;
-    }).join("");
-    const nodes = [...pos.values()].map(({ x, y, s }) => {
-      const cls = s.online ? "up" : "down";
-      const sub = `${esc(t("role_" + (s.role || "both")) || s.role)} · ${s.online ? Math.round(s.cpu_pct || 0) + "% CPU" : esc(t("st_down"))}`;
-      return `<g class="map-node ${cls}" data-server="${esc(s.id)}">
-        <circle class="node-pulse" cx="${x}" cy="${y}" r="20"/>
-        <circle class="node-ring" cx="${x}" cy="${y}" r="17"/>
-        <g stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round">
-          <path d="M ${x} ${y - 17} V ${y - 25} M ${x - 5} ${y - 25} h 10"/>
-          <circle class="node-well" cx="${x}" cy="${y}" r="6.5"/>
-        </g>
-        <text x="${x}" y="${y + 34}" text-anchor="middle">${esc(s.name)}</text>
-        <text x="${x}" y="${y + 48}" class="node-sub" text-anchor="middle">${sub}</text>
-      </g>`;
-    }).join("");
-    const callout = tunnels.length ? "" : `<div class="map-callout"><span>${esc(t("empty_tunnels_lead"))}</span><button class="btn primary" data-goto="tunnels">${esc(t("create_tunnel"))}</button></div>`;
-    return `<div class="map-wrap"><svg class="map" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("map"))}">
-      <defs>
-        <linearGradient id="mapGradUp" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="#37c978"/><stop offset="1" stop-color="#4cc38a"/>
-        </linearGradient>
-        <linearGradient id="mapGradMid" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#e5a33d"/>
-        </linearGradient>
-      </defs>
-      ${trails}${nodes}</svg></div>${callout}`;
-  }
-
-  function wireMap(root) {
-    root.querySelectorAll("[data-tunnel]").forEach((el) => el.addEventListener("click", () => showTunnelDetail(el.dataset.tunnel)));
-    root.querySelectorAll("[data-server]").forEach((el) => el.addEventListener("click", () => showServer(el.dataset.server)));
-  }
-
-  function showTunnelDetail(id) {
-    const x = (S.state.tunnels || []).find((v) => v.id === id);
-    if (!x) return;
-    const s = x.status || {};
-    const close = modal(`<h2>${esc(t("tunnel_detail"))} · ${esc(x.name)}</h2>
-      <div>${badge(s.state || "down")}</div>
-      ${rttSparkline(x.id, s.rtt_ms, s.state || "down")}
-      <div class="detail-rows">
-        <div class="dr"><span class="k">${esc(t("entry"))} → ${esc(t("exit"))}</span><span class="v">${esc(serverName(x.entry))} → ${esc(serverName(x.exit))}</span></div>
-        <div class="dr"><span class="k">${esc(t("transport"))}</span><span class="v">${esc(s.active_transport || x.transport)}${x.direction === "reverse" ? ` (${esc(t("reverse"))})` : ""}</span></div>
-        <div class="dr"><span class="k">${esc(t("rtt"))} / ${esc(t("loss"))}</span><span class="v num" dir="ltr">${s.rtt_ms ? Number(s.rtt_ms).toFixed(1) + " ms" : "—"} / ${s.loss_pct != null ? Number(s.loss_pct).toFixed(1) + "%" : "—"}</span></div>
-        <div class="dr"><span class="k">${esc(t("conns"))}</span><span class="v num">${Number(s.conns) || 0}</span></div>
-        <div class="dr"><span class="k">${esc(t("forwards"))}</span><span class="v" dir="ltr">${esc((x.forwards || []).map((f) => f.listen_port + "/" + (f.protocol || "tcp")).join(", ")) || "—"}</span></div>
-        ${s.down_reason ? `<div class="dr"><span class="k">${esc(t("down_reason"))}</span><span class="v err">${esc(s.down_reason)}</span></div>` : ""}
-      </div>
-      <div class="row-actions">
-        <button class="btn primary" id="td-speed">${esc(t("speedtest"))}</button>
-        <button class="btn" id="td-edit">${esc(t("edit_tunnel"))}</button>
-        <button class="btn" id="td-restart">${esc(t("restart"))}</button>
-        <button class="btn" id="td-logs">${esc(t("logs"))}</button>
-      </div>`);
-    document.getElementById("td-speed").addEventListener("click", () => { S.preset = id; S.view = "speedtest"; close(); paint(); });
-    document.getElementById("td-edit").addEventListener("click", () => { close(); openTunnelEdit(id); });
-    document.getElementById("td-restart").addEventListener("click", async () => {
-      try { await api("POST", `/api/tunnels/${encodeURIComponent(id)}/restart`, {}); await refresh(); } catch (e) { toast(e.message, "error"); }
-      close();
-    });
-    document.getElementById("td-logs").addEventListener("click", () => { close(); showLogs(id); });
-  }
-
-  function showServer(id) {
-    const sv = (S.state.servers || []).find((v) => v.id === id);
-    if (!sv) return;
-    const tuns = (S.state.tunnels || []).filter((x) => x.entry === id || x.exit === id);
-    const close = modal(`<h2>${esc(t("server_summary"))} · ${esc(sv.name)}</h2>
-      <div>${sv.online ? `<span class="badge up">${esc(t("online"))}</span>` : `<span class="badge off">—</span>`} <span class="badge">${esc(t("role_" + (sv.role || "both")) || sv.role)}</span>${sv.reverse ? ` <span class="badge up">${esc(t("reverse_short_on"))}</span>` : ""}</div>
-      <div class="detail-rows">
-        <div class="dr"><span class="k">${esc(t("address"))}</span><span class="v" dir="ltr">${esc(sv.address)}:${esc(sv.agent_port || "")}</span></div>
-        <div class="dr"><span class="k">${esc(t("cpu"))} / ${esc(t("ram"))}</span><span class="v num" dir="ltr">${sv.online ? Math.round(sv.cpu_pct || 0) + "% / " + Math.round(sv.ram_pct || 0) + "%" : "—"}</span></div>
-        <div class="dr"><span class="k">${esc(t("version"))}</span><span class="v" dir="ltr">${esc(sv.version || "—")}</span></div>
-        <div class="dr"><span class="k">${esc(t("last_seen"))}</span><span class="v">${esc(when(sv.last_seen))}</span></div>
-        <div class="dr"><span class="k">${esc(t("tunnels"))}</span><span class="v">${tuns.length ? esc(tuns.map((x) => x.name).join(", ")) : "—"}</span></div>
-      </div>
-      <div class="row-actions">
-        <button class="btn primary" id="sv-go">${esc(t("nav_servers"))}</button>
-        <button class="btn" id="sv-enroll">${esc(t("install_cmd"))}</button>
-      </div>`);
-    document.getElementById("sv-go").addEventListener("click", () => { S.view = "servers"; close(); paint(); });
-    document.getElementById("sv-enroll").addEventListener("click", async () => {
-      try {
-        const r = await api("POST", `/api/servers/${encodeURIComponent(id)}/enroll`, {});
-        modal(`<h2>${esc(t("install_cmd"))}</h2><pre id="cmd">${esc(r.install || "")}</pre>
-          <div class="cmd-actions"><button class="btn primary" data-copy="#cmd">${esc(t("copy"))}</button></div>`);
-      } catch (e) { toast(e.message, "error"); }
-    });
+  // ---- manage -----------------------------------------------------------
+  // BackPack's Manage tab: everything that is not a tunnel list or a
+  // test — servers, private networks, usage and all panel settings, on
+  // one page. Each section is rendered by its existing view function
+  // into its own container (they set innerHTML on the container and wire
+  // by id, which works because the containers are in the document).
+  async function viewManage(main) {
+    main.innerHTML = `
+      <section class="card"><h2>${esc(t("nav_manage"))}</h2><p class="hint">${esc(t("manage_lead"))}</p></section>
+      <div id="mg-servers" class="mt"></div>
+      <div id="mg-networks" class="mt"></div>
+      <div id="mg-usage" class="mt"></div>
+      <div id="mg-settings" class="mt"></div>`;
+    viewServers(document.getElementById("mg-servers"));
+    viewNetworks(document.getElementById("mg-networks"));
+    viewUsage(document.getElementById("mg-usage"));
+    await viewSettings(document.getElementById("mg-settings"));
   }
 
   // ---- networks ---------------------------------------------------------
@@ -2630,7 +2574,7 @@
     const tunnels = (S.state.tunnels || []).filter((x) => x.enabled !== false);
     main.innerHTML = `
       <section class="card">
-        <h2>${esc(t("nav_speedtest"))}</h2>
+        <h2>${esc(t("nav_test"))}</h2>
         <p class="hint">${esc(t("speedtest_page_lead"))}</p>
         ${tunnels.length ? `<form id="sp-form">
           <div class="row">
@@ -2682,35 +2626,6 @@
 
   // ---- help and command palette ----------------------------------------
 
-  function showHelp() {
-    const fa = S.lang === "fa";
-    const rows = fa ? [
-      ["داشبورد", "خلاصه وضعیت، نقشه زنده و جدول تونل‌ها."],
-      ["سرورها", "افزودن ایجنت، فرمان نصب و چرخش توکن."],
-      ["تونل‌ها", "ساخت تونل با جادوگر، سهمیه، محدودیت سرعت، تغییر نام و تست سرعت."],
-      ["شبکه‌ها", "لینک خصوصی GRE یا VXLAN بین دو سرور."],
-      ["تست سرعت", "تست از مسیر واقعی تونل؛ اوج و صدک ۹۵ را نشان می‌دهد."],
-      ["مصرف", "ترافیک ساعتی و روزانه هر تونل."],
-      ["لاگ", "رویدادها با فیلتر سطح و سوژه."],
-      ["سلامت", "RTT، افت بسته، تشخیص و راه‌اندازی دوباره."],
-      ["تنظیمات", "زبان، گذرواژه، بکاپ، تلگرام و گواهی HTTPS."],
-      ["میانبر", "رفتن به بخش یا تونل با Ctrl+K."],
-    ] : [
-      ["Dashboard", "Overview, live map and the tunnel table."],
-      ["Servers", "Add agents, copy the install command, rotate tokens."],
-      ["Tunnels", "Wizard, quota, rate limit, rename and speed test."],
-      ["Networks", "A private GRE or VXLAN link between two servers."],
-      ["Speed test", "Runs through the real tunnel and shows peak and p95."],
-      ["Usage", "Hourly and daily traffic per tunnel."],
-      ["Logs", "Events with level and subject filters."],
-      ["Health", "RTT, loss, diagnose and restart."],
-      ["Settings", "Language, password, backups, Telegram and HTTPS certificate."],
-      ["Shortcut", "Ctrl+K opens the palette to go to a section or tunnel."],
-    ];
-    modal(`<h2>${esc(t("help"))}</h2><p class="hint">${esc(t("help_lead"))}</p>
-      <dl class="help-list">${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join("")}</dl>`);
-  }
-
   function installPalette() {
     if (document.getElementById("palette")) return;
     const wrap = document.createElement("div");
@@ -2722,9 +2637,9 @@
     const input = wrap.querySelector("#palette-input");
     const list = wrap.querySelector("#palette-list");
     const items = () => {
-      const views = ["dashboard", "servers", "tunnels", "networks", "speedtest", "usage", "logs", "health", "settings"];
+      const views = ["overview", "test", "tunnels", "terminal", "manage"];
       const out = views.map((v) => ({ label: t("nav_" + v) || v, view: v }));
-      for (const tun of (S.state?.tunnels || [])) out.push({ label: tun.name, view: "speedtest", tunnel: tun.id });
+      for (const tun of (S.state?.tunnels || [])) out.push({ label: tun.name, view: "test", tunnel: tun.id });
       return out;
     };
     const render = () => {
