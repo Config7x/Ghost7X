@@ -77,8 +77,7 @@ The installer installs the prerequisites, installs Go if it is missing (first
 `golang-go` from the distribution, then the official tarball), builds from
 source and starts the panel as a systemd service. Without Go it can use the
 prebuilt binaries from a release archive instead (`GHOST7X_USE_PREBUILT=1`).
-`ghost7x` starts the panel on port 8443; if the service is already running it
-just prints the panel address.
+`ghost7x` with no arguments opens the on-server terminal menu when the panel service is already running, and starts the panel on port 8443 when it is not.
 
 Open `http://SERVER_IP:8443`. On first run the setup page asks for the admin
 password. Data lives in `/var/lib/ghost7x/ghost7x.db`. HTTPS is enabled with
@@ -235,6 +234,25 @@ ghostctl token             # show (masked or full) tokens of a config
 ghostctl pin -host ...     # pin the SPKI / TLS certificate of a host
 ```
 
+### Terminal menu on the server
+
+On the panel host, `ghost7x` opens a numbered colour menu with the same eight
+sections as the panel — Servers, Tunnels, Speed test, Logs, Smart routing,
+Health, Settings, Exit — with a green/amber/red status dot next to each
+section. The Health screen prints the same table and "problems and causes" as
+the panel health page.
+
+```bash
+sudo ghost7x menu     # open the menu
+sudo ghost7x          # menu if the panel is running, otherwise start the panel
+ghost7x -list         # print the menu once and exit (no interaction)
+ghost7x version
+```
+
+The menu talks to the panel over loopback with a local token
+(`<data-dir>/menu.token`, 0600, root only) and needs no admin password.
+Details in [`docs/cli.md`](docs/cli.md).
+
 ## Build
 
 ```bash
@@ -242,6 +260,7 @@ go build ./...
 go build -o bin/panel ./cmd/panel
 go build -o bin/agent ./cmd/agent
 go build -o bin/ghostctl ./cmd/ghostctl
+go build -o bin/ghost7x ./cmd/ghost7x
 ```
 
 Go 1.26.2 or newer is required (`go.mod`).
