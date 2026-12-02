@@ -28,7 +28,10 @@ SKIP_GO_INSTALL=${GHOST7X_SKIP_GO_INSTALL:-0}
 
 # SRC_DIR is the project root: the script may sit in scripts/ or at the root of
 # a release archive.
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# When piped via stdin (curl | bash), BASH_SOURCE is unset; fall back to $0
+# ("bash" -> ".", i.e. the current dir) and let ensure_source() fetch the tree.
+SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
+SRC_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 if [[ ! -f "$SRC_DIR/go.mod" && -f "$SRC_DIR/../go.mod" ]]; then
 	SRC_DIR="$(cd "$SRC_DIR/.." && pwd)"
 fi
