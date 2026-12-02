@@ -169,6 +169,12 @@ func (s *Sink) handle(ctx context.Context, c net.Conn) {
 }
 
 func (s *Sink) echoProbe(c net.Conn) {
+	echoProbeConn(c)
+}
+
+// echoProbeConn echoes 8-byte probe tokens until the stream ends or errors.
+// It is shared by the exit Sink and the entry-side probe echo loop below.
+func echoProbeConn(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
 	buf := make([]byte, 8)
@@ -179,6 +185,38 @@ func (s *Sink) echoProbe(c net.Conn) {
 		if _, err := c.Write(buf); err != nil {
 			return
 		}
+	}
+}
+
+// RunProbeEcho drains carrier streams on a side with no Sink (the entry
+// side): probe streams are echoed, anything else is closed. Without it the
+// peer's ProbeOnce can never succeed — its streams pile up undrained in the
+// runtime queue and the peer reports degraded with loss 100% on a live
+// tunnel — so the entry must run this for every tunnel it listens for.
+func RunProbeEcho(ctx context.Context, rt *Runtime, logf func(string, ...any)) {
+	for {
+		c, err := rt.Accept(ctx)
+		if err != nil {
+			return
+		}
+		go func(c net.Conn) {
+			h, err := wire.ReadHeader(c)
+			if err != nil {
+				if logf != nil {
+					logf("probe echo: stream header: %v", err)
+				}
+				_ = c.Close()
+				return
+			}
+			if h.Kind != wire.KindProbe {
+				if logf != nil {
+					logf("probe echo: unexpected stream kind %q, closing", h.Kind)
+				}
+				_ = c.Close()
+				return
+			}
+			echoProbeConn(c)
+		}(c)
 	}
 }
 
