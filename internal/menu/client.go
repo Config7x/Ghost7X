@@ -75,6 +75,58 @@ func (c *Client) Post(path string, body, out any) error {
 	return c.do(http.MethodPost, path, body, out)
 }
 
+// Put sends a JSON body with PUT and decodes the answer into out.
+func (c *Client) Put(path string, body, out any) error {
+	return c.do(http.MethodPut, path, body, out)
+}
+
+// Delete sends a DELETE and decodes the answer into out.
+func (c *Client) Delete(path string, out any) error {
+	return c.do(http.MethodDelete, path, nil, out)
+}
+
+// PostRaw sends a JSON body and returns the raw response bytes plus headers,
+// for endpoints whose answer is a document to save (backup export).
+func (c *Client) PostRaw(path string, body any) ([]byte, http.Header, error) {
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(http.MethodPost, c.Base+path, rdr)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("پنل پاسخ نداد (%s): %w", c.Base, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<24))
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		apiErr := &APIError{Status: resp.StatusCode, Message: strings.TrimSpace(string(data))}
+		var shape struct {
+			Error    string   `json:"error"`
+			Problems []string `json:"problems"`
+		}
+		if json.Unmarshal(data, &shape) == nil && shape.Error != "" {
+			apiErr.Message, apiErr.Problems = shape.Error, shape.Problems
+		}
+		return nil, nil, apiErr
+	}
+	return data, resp.Header, nil
+}
+
 // GetLong is Get without the short timeout, for commands that wait on agents.
 func (c *Client) GetLong(path string, out any) error {
 	fresh := &Client{Base: c.Base, Token: c.Token, HTTP: &http.Client{Timeout: 40 * time.Second}}
