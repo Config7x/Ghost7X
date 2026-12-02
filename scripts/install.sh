@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Ghost7X installer for a fresh Ubuntu/Debian server.
 #
+# One command (downloads the installer and runs it; no clone needed):
+#   curl -fsSL https://raw.githubusercontent.com/Config7x/Ghost7X/main/scripts/install.sh | sudo bash -s panel
+# After install, run the panel with one word: ghost7x
+#
+# From a checkout:
 #   sudo ./scripts/install.sh panel        # panel + service
 #   sudo GHOST7X_PANEL_URL=https://panel.example.com GHOST7X_TOKEN=... \
 #        ./scripts/install.sh agent        # agent + service
@@ -173,14 +178,56 @@ install_prebuilt() {
 	fi
 }
 
+# ensure_source fetches the Ghost7X source when the script runs without a
+# checkout (e.g. piped from curl): the one-command install has no local tree.
+ensure_source() {
+	if [[ -f "$SRC_DIR/go.mod" ]]; then
+		return 0
+	fi
+	local url tmp
+	url="${GHOST7X_SOURCE_URL:-https://github.com/Config7x/Ghost7X/archive/refs/heads/main.tar.gz}"
+	tmp="$(mktemp -d)"
+	log "دانلود سورس Ghost7X"
+	if has curl; then
+		curl -fsSL "$url" -o "$tmp/src.tgz" || die "دانلود سورس ناموفق بود"
+	else
+		wget -q "$url" -O "$tmp/src.tgz" || die "دانلود سورس ناموفق بود"
+	fi
+	tar -C "$tmp" -xzf "$tmp/src.tgz"
+	SRC_DIR="$(echo "$tmp"/Ghost7X-*)"
+	[[ -f "$SRC_DIR/go.mod" ]] || die "سورس دانلودشده معتبر نیست"
+}
+
+# install_launcher puts the one-word `ghost7x` command on PATH: with no
+# arguments it starts the panel on :8443 (or prints its address when the
+# service is already running); arguments are passed to the panel binary.
+install_launcher() {
+	cat >"$BIN_DIR/ghost7x" <<EOF
+#!/bin/sh
+# ghost7x — run the Ghost7X panel with one word.
+if [ \$# -eq 0 ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active -q ghost7x-panel 2>/dev/null; then
+	ip=\$(hostname -I 2>/dev/null | cut -d' ' -f1)
+	echo "Ghost7X panel is already running: http://\${ip:-SERVER_IP}:8443"
+	exit 0
+fi
+if [ \$# -eq 0 ]; then
+	exec $BIN_DIR/ghost7x-panel -listen 0.0.0.0:8443 -data-dir /var/lib/ghost7x
+fi
+exec $BIN_DIR/ghost7x-panel "\$@"
+EOF
+	chmod 0755 "$BIN_DIR/ghost7x"
+}
+
 install_binaries() {
 	mkdir -p "$BIN_DIR"
+	ensure_source
 	if [[ ${GHOST7X_USE_PREBUILT:-0} == 1 ]] || ! ensure_go; then
 		install_prebuilt
 	elif ! build_from_source; then
 		warn "ساخت از سورس ناموفق بود؛ باینری آماده نصب می‌شود"
 		install_prebuilt
 	fi
+	install_launcher
 	systemd_unit_check
 	log "باینری‌ها در $BIN_DIR نصب شدند"
 }
@@ -253,6 +300,7 @@ install_panel() {
 	fi
 	echo
 	echo "پنل نصب شد."
+	echo "اجرا با یک کلمه: ghost7x"
 	echo "آدرس:  ${scheme}://${ip:-SERVER_IP}:8443"
 	echo "بار اول گذرواژه‌ی مدیر را در همان صفحه تعیین کنید."
 	echo "HTTPS: در تنظیمات دامنه را ثبت کنید (ACME) یا -tls-cert و -tls-key را به ExecStart اضافه کنید."
@@ -335,7 +383,7 @@ uninstall_all() {
 	if [[ $NO_SYSTEMD != 1 ]] && has systemctl; then
 		systemctl daemon-reload
 	fi
-	rm -f "$BIN_DIR/ghost7x-panel" "$BIN_DIR/ghost7x-agent" "$BIN_DIR/ghostctl"
+	rm -f "$BIN_DIR/ghost7x" "$BIN_DIR/ghost7x-panel" "$BIN_DIR/ghost7x-agent" "$BIN_DIR/ghostctl"
 	echo "سرویس‌ها و باینری‌ها حذف شدند. داده‌ها در $DATA_DIR و $CONF_DIR دست‌نخورده مانده‌اند."
 }
 
@@ -358,6 +406,10 @@ EOF
 usage() {
 	cat <<'EOF'
 استفاده: sudo ./scripts/install.sh [panel|agent|update|uninstall]
+
+نصب با یک دستور (بدون کلون):
+  curl -fsSL https://raw.githubusercontent.com/Config7x/Ghost7X/main/scripts/install.sh | sudo bash -s panel
+اجرا با یک کلمه: ghost7x
 
   panel      نصب پنل و سرویس systemd آن
   agent      نصب ایجنت؛ آدرس پنل و توکن از GHOST7X_PANEL_URL و GHOST7X_TOKEN
