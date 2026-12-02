@@ -107,8 +107,8 @@ func aggregateStatus(t model.Tunnel, servers map[string]model.Server, sides map[
 }
 
 // computeTunnelHealth runs the offline checks (config, agents, sides, probe,
-// listeners, backends) and lists what is wrong in plain words.
-func computeTunnelHealth(t model.Tunnel, servers map[string]model.Server, sides map[string]model.TunnelStatus) TunnelHealth {
+// listeners, backends, loss) and lists what is wrong in plain words.
+func (a *App) computeTunnelHealth(t model.Tunnel, servers map[string]model.Server, sides map[string]model.TunnelStatus) TunnelHealth {
 	var checks []Check
 	add := func(name string, ok bool, level, detail string) {
 		checks = append(checks, Check{Name: name, OK: ok, Level: level, Detail: detail})
@@ -159,6 +159,14 @@ func computeTunnelHealth(t model.Tunnel, servers map[string]model.Server, sides 
 		}
 	}
 	add("backends", hasExit && len(downBackends) == 0, "warn", "no live backend on ports: "+strings.Join(downBackends, ", "))
+
+	// Loss against the configured high-loss threshold (alert_high_loss_pct).
+	loss := es.LossPct
+	if !hasEntry && hasExit {
+		loss = xs.LossPct
+	}
+	lossOK := !hasEntry && !hasExit || loss < a.highLossPct()
+	add("loss", lossOK, "warn", fmt.Sprintf("loss %.1f%% (threshold %.0f%%)", loss, a.highLossPct()))
 
 	h := TunnelHealth{Checks: checks, RTTms: es.RTTms, LossPct: es.LossPct}
 	if !hasEntry && hasExit {
@@ -217,6 +225,11 @@ func reasonText(c Check, t model.Tunnel) string {
 			return ""
 		}
 		return "بک‌اند خروجی پاسخ نمی‌دهد: " + strings.TrimPrefix(c.Detail, "no live backend on ports: ")
+	case "loss":
+		if c.OK {
+			return ""
+		}
+		return "افت بسته بالاست: " + c.Detail
 	}
 	return c.Name + ": " + c.Detail
 }
@@ -276,7 +289,78 @@ func (a *App) checkTunnels(last map[string]model.TunnelState) {
 			last[t.ID] = st.State
 			a.recordTransition(t, prev, st.State, st)
 		}
+		a.checkTunnelAlerts(t, st)
 	}
+}
+
+// checkTunnelAlerts handles the alerts that are not tied to a single
+// transition: the delayed down alert, the unstable-tunnel alert and the
+// streams-nearly-full warning.
+func (a *App) checkTunnelAlerts(t model.Tunnel, st model.TunnelStatus) {
+	if st.State == model.StateDown {
+		a.maybeAlertDown(t, st)
+	} else {
+		a.alertMu.Lock()
+		if a.downSince != nil {
+			delete(a.downSince, t.ID)
+		}
+		if a.downAlerted != nil {
+			delete(a.downAlerted, t.ID)
+		}
+		a.alertMu.Unlock()
+	}
+	if st.StreamsMax > 0 {
+		pct := st.Streams * 100 / st.StreamsMax
+		a.alertMu.Lock()
+		if a.streamFullWarn == nil {
+			a.streamFullWarn = map[string]bool{}
+		}
+		warned := a.streamFullWarn[t.ID]
+		if pct >= 80 && !warned {
+			a.streamFullWarn[t.ID] = true
+			a.alertMu.Unlock()
+			if a.alertsEnabled() && !a.inQuietPeriod() {
+				a.notifyTelegram(fmt.Sprintf("⚠️ تونل «%s» نزدیک سقف استریم است: %d از %d استریم (%d%%)", t.Name, st.Streams, st.StreamsMax, pct))
+			}
+			a.store.AddEvent(model.Event{Kind: "tunnel", Level: "warn", Subject: t.ID,
+				Message: fmt.Sprintf("%s is at %d%% of its stream limit (%d/%d)", t.Name, pct, st.Streams, st.StreamsMax)})
+		} else {
+			if pct < 70 {
+				a.streamFullWarn[t.ID] = false
+			}
+			a.alertMu.Unlock()
+		}
+	}
+}
+
+// maybeAlertDown sends the down alert only after the tunnel has stayed down
+// for the configured wait (alert_down_after_sec), and only once per episode.
+func (a *App) maybeAlertDown(t model.Tunnel, st model.TunnelStatus) {
+	a.alertMu.Lock()
+	if a.downSince == nil {
+		a.downSince = map[string]time.Time{}
+	}
+	if a.downAlerted == nil {
+		a.downAlerted = map[string]bool{}
+	}
+	since, ok := a.downSince[t.ID]
+	if !ok {
+		since = time.Now()
+		a.downSince[t.ID] = since
+	}
+	if a.downAlerted[t.ID] || time.Since(since) < a.alertDownAfter() {
+		a.alertMu.Unlock()
+		return
+	}
+	// Only mark the episode as alerted once the alert actually goes out:
+	// a quiet period or a disabled toggle must not swallow it.
+	if !a.alertKindEnabled("alert_down") || a.inQuietPeriod() {
+		a.alertMu.Unlock()
+		return
+	}
+	a.downAlerted[t.ID] = true
+	a.alertMu.Unlock()
+	a.notifyTelegram(fmt.Sprintf("❌ تونل %s قطع شد: %s", t.Name, st.DownReason))
 }
 
 func (a *App) recordTransition(t model.Tunnel, prev model.TunnelState, state model.TunnelState, st model.TunnelStatus) {
@@ -284,7 +368,9 @@ func (a *App) recordTransition(t model.Tunnel, prev model.TunnelState, state mod
 	case model.StateUp:
 		a.store.AddEvent(model.Event{Kind: "tunnel", Level: "info", Subject: t.ID, Message: t.Name + " is up", Detail: st.Transport})
 		a.hub.Publish("event", map[string]any{"kind": "tunnel", "level": "info", "message": t.Name + " up"})
-		a.notifyTelegram(fmt.Sprintf("✅ تونل %s بالا آمد", t.Name))
+		if a.alertKindEnabled("alert_up") && !a.inQuietPeriod() {
+			a.notifyTelegram(fmt.Sprintf("✅ تونل %s بالا آمد", t.Name))
+		}
 		a.hub.AppendLog(t.ID, LogLine{At: time.Now(), Level: "info", Source: "panel", Message: "tunnel is up"})
 	case model.StateDown:
 		if prev == model.StateStopped {
@@ -292,12 +378,51 @@ func (a *App) recordTransition(t model.Tunnel, prev model.TunnelState, state mod
 		}
 		a.store.AddEvent(model.Event{Kind: "tunnel", Level: "error", Subject: t.ID, Message: t.Name + " went down", Detail: st.DownReason})
 		a.hub.Publish("event", map[string]any{"kind": "tunnel", "level": "error", "message": t.Name + " down: " + st.DownReason})
-		a.notifyTelegram(fmt.Sprintf("❌ تونل %s قطع شد: %s", t.Name, st.DownReason))
+		// The Telegram down alert is delayed (see maybeAlertDown): a flap
+		// that recovers inside the wait never pages the operator.
+		a.recordDownForUnstable(t)
 		a.hub.AppendLog(t.ID, LogLine{At: time.Now(), Level: "error", Source: "panel", Message: "tunnel is down: " + st.DownReason})
 	case model.StateDegraded:
 		a.store.AddEvent(model.Event{Kind: "tunnel", Level: "warn", Subject: t.ID, Message: t.Name + " is degraded", Detail: st.DownReason})
-		a.notifyTelegram(fmt.Sprintf("⚠️ تونل %s نیمه‌سالم است: %s", t.Name, st.DownReason))
+		if a.alertsEnabled() && !a.inQuietPeriod() {
+			a.notifyTelegram(fmt.Sprintf("⚠️ تونل %s نیمه‌سالم است: %s", t.Name, st.DownReason))
+		}
 	case model.StateStopped:
 		a.hub.AppendLog(t.ID, LogLine{At: time.Now(), Level: "info", Source: "panel", Message: "tunnel stopped"})
+	}
+}
+
+// recordDownForUnstable counts downs in the last hour; more than four means
+// the tunnel is flapping and earns one "unstable" alert per hour.
+func (a *App) recordDownForUnstable(t model.Tunnel) {
+	now := time.Now()
+	a.alertMu.Lock()
+	if a.downHistory == nil {
+		a.downHistory = map[string][]time.Time{}
+	}
+	hist := append(a.downHistory[t.ID], now)
+	var kept []time.Time
+	for _, ts := range hist {
+		if now.Sub(ts) <= time.Hour {
+			kept = append(kept, ts)
+		}
+	}
+	a.downHistory[t.ID] = kept
+	if a.unstableAlerted == nil {
+		a.unstableAlerted = map[string]time.Time{}
+	}
+	lastAlert := a.unstableAlerted[t.ID]
+	unstable := len(kept) > 4 && now.Sub(lastAlert) > time.Hour
+	if unstable {
+		a.unstableAlerted[t.ID] = now
+	}
+	a.alertMu.Unlock()
+	if !unstable {
+		return
+	}
+	a.store.AddEvent(model.Event{Kind: "tunnel", Level: "error", Subject: t.ID,
+		Message: fmt.Sprintf("%s is unstable: %d downs in the last hour", t.Name, len(kept))})
+	if a.alertsEnabled() && !a.inQuietPeriod() {
+		a.notifyTelegram(fmt.Sprintf("🔁 تونل «%s» ناپایدار است: %d بار قطع در یک ساعت گذشته", t.Name, len(kept)))
 	}
 }
