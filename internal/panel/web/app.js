@@ -158,6 +158,7 @@
       remove: "حذف",
       copy: "کپی",
       copied: "کپی شد",
+      copy_manual: "کپی خودکار نشد؛ متن را انتخاب کنید",
       new_tunnel: "تونل تازه",
       entry: "سرور ورودی",
       exit: "سرور خروجی",
@@ -384,6 +385,7 @@
       remove: "Delete",
       copy: "Copy",
       copied: "Copied",
+      copy_manual: "Auto-copy failed; select the text manually",
       new_tunnel: "New tunnel",
       entry: "Entry server",
       exit: "Exit server",
@@ -610,6 +612,53 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => { $toast.hidden = true; }, 3200);
   }
+
+  // Copies text to the clipboard. The panel is served over plain HTTP, so
+  // navigator.clipboard is usually unavailable (insecure context): fall back
+  // to a temporary textarea + execCommand, and finally leave the user to
+  // select the text by hand (long-press on mobile).
+  async function copyText(text, btn) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch { /* fall through to the legacy path */ }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.cssText = "position:fixed;opacity:0;top:0;left:0;";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch { ok = false; }
+    }
+    if (ok) {
+      toast(t("copied"));
+      if (btn) {
+        const old = btn.textContent;
+        btn.textContent = t("copied");
+        setTimeout(() => { btn.textContent = old; }, 2000);
+      }
+    } else {
+      toast(t("copy_manual"));
+    }
+    return ok;
+  }
+
+  // One delegated handler for every [data-copy] button (modals included):
+  // copies the text of the element its selector points at.
+  document.addEventListener("click", (ev) => {
+    const b = ev.target && ev.target.closest ? ev.target.closest("[data-copy]") : null;
+    if (!b) return;
+    const el = b.dataset.copy ? document.querySelector(b.dataset.copy) : null;
+    const text = el ? el.textContent : "";
+    if (text) copyText(text, b);
+  });
 
   async function api(method, path, body, raw) {
     const opt = { method, headers: {}, credentials: "same-origin" };
@@ -1428,7 +1477,8 @@
                   agent_port: Number(document.getElementById("rc-port").value),
                   link_transport: document.getElementById("rc-link").value.trim(),
                 });
-                modal(`<h2>${esc(t("install_cmd"))}</h2><pre id="cmd">${esc(r.install || "")}</pre>`);
+                modal(`<h2>${esc(t("install_cmd"))}</h2><pre id="cmd">${esc(r.install || "")}</pre>
+          <div class="cmd-actions"><button class="btn primary" data-copy="#cmd">${esc(t("copy"))}</button></div>`);
                 await refresh();
               } catch (e) { toast(e.message, "error"); }
             });
@@ -1438,12 +1488,14 @@
             const r = await api("POST", `/api/servers/${encodeURIComponent(id)}/enroll`, {});
             modal(`<h2>${esc(t("install_cmd"))}</h2>
               <p class="hint">${esc(t("expires") || "")}</p>
-              <pre id="cmd">${esc(r.install || "")}</pre>`);
+              <pre id="cmd">${esc(r.install || "")}</pre>
+              <div class="cmd-actions"><button class="btn primary" data-copy="#cmd">${esc(t("copy"))}</button></div>`);
             return;
           }
           if (act === "rotate") {
             const r = await api("POST", `/api/servers/${encodeURIComponent(id)}/rotate`, {});
-            modal(`<h2>${esc(t("rotate"))}</h2><pre>${esc(JSON.stringify(r, null, 2))}</pre>`);
+            modal(`<h2>${esc(t("rotate"))}</h2><pre id="cmd-rot">${esc(JSON.stringify(r, null, 2))}</pre>
+              <div class="cmd-actions"><button class="btn primary" data-copy="#cmd-rot">${esc(t("copy"))}</button></div>`);
             await refresh();
             return;
           }
@@ -2045,7 +2097,8 @@
     document.getElementById("sv-enroll").addEventListener("click", async () => {
       try {
         const r = await api("POST", `/api/servers/${encodeURIComponent(id)}/enroll`, {});
-        modal(`<h2>${esc(t("install_cmd"))}</h2><pre id="cmd">${esc(r.install || "")}</pre>`);
+        modal(`<h2>${esc(t("install_cmd"))}</h2><pre id="cmd">${esc(r.install || "")}</pre>
+          <div class="cmd-actions"><button class="btn primary" data-copy="#cmd">${esc(t("copy"))}</button></div>`);
       } catch (e) { toast(e.message, "error"); }
     });
   }
