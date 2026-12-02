@@ -128,6 +128,11 @@ func runMenuWith(_ []string, dataDir, api string, noColor, list bool) int {
 	app := menu.NewApp(menu.NewClient(endpoint, token), menu.Theme{On: !noColor && colourOK()}, os.Stdin, os.Stdout, version.Version)
 	app.Endpoint = endpoint
 	app.Hostname = host
+	// Secrets are read with terminal echo off; a piped stdin is not a
+	// terminal, so the menu falls back to a plain prompt there.
+	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		app.SecretFD = os.Stdin.Fd()
+	}
 	app.Client.HTTP.Timeout = 8 * time.Second
 
 	if list {
