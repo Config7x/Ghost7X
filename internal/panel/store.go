@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS servers (
   load1 REAL NOT NULL DEFAULT 0,
   uptime INTEGER NOT NULL DEFAULT 0,
   agent_link TEXT NOT NULL DEFAULT '',
+  mem_total INTEGER NOT NULL DEFAULT 0,
+  disk REAL NOT NULL DEFAULT 0,
+  disk_total REAL NOT NULL DEFAULT 0,
+  swap REAL NOT NULL DEFAULT 0,
+  swap_total INTEGER NOT NULL DEFAULT 0,
   ord INTEGER NOT NULL DEFAULT 0
 );
 
@@ -173,6 +178,12 @@ func Open(path string) (*Store, error) {
 	// Databases created before reverse agents existed lack this column; the
 	// error is "duplicate column name" for every newer database.
 	_, _ = db.Exec(`ALTER TABLE servers ADD COLUMN reverse_key TEXT NOT NULL DEFAULT ''`)
+	// 0.3.6: Disk/Swap/memory-total stats for the panel's SERVER strip.
+	_, _ = db.Exec(`ALTER TABLE servers ADD COLUMN mem_total INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE servers ADD COLUMN disk REAL NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE servers ADD COLUMN disk_total REAL NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE servers ADD COLUMN swap REAL NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE servers ADD COLUMN swap_total INTEGER NOT NULL DEFAULT 0`)
 	return &Store{db: db}, nil
 }
 
@@ -251,7 +262,8 @@ func scanServer(sc interface{ Scan(...any) error }) (*model.Server, error) {
 	err := sc.Scan(&srv.ID, &srv.Name, &srv.Role, &srv.Address, &srv.AgentPort,
 		&srv.LinkTransport, &reverse, &srv.Version, &srv.OS, &srv.Arch, &online,
 		&lastSeen, &created, &srv.Notes, &srv.PublicIP, &srv.CPUPct, &srv.RAMPct,
-		&srv.Load1, &srv.UptimeSec, &srv.AgentLink)
+		&srv.Load1, &srv.UptimeSec, &srv.AgentLink,
+		&srv.MemTotalMB, &srv.DiskPct, &srv.DiskTotalGB, &srv.SwapPct, &srv.SwapTotalMB)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +274,7 @@ func scanServer(sc interface{ Scan(...any) error }) (*model.Server, error) {
 	return &srv, nil
 }
 
-const serverCols = `id,name,role,address,agent_port,link_transport,reverse,version,os,arch,online,last_seen,created_at,notes,public_ip,cpu,ram,load1,uptime,agent_link`
+const serverCols = `id,name,role,address,agent_port,link_transport,reverse,version,os,arch,online,last_seen,created_at,notes,public_ip,cpu,ram,load1,uptime,agent_link,mem_total,disk,disk_total,swap,swap_total`
 
 // ListServers returns every server ordered by position.
 func (s *Store) ListServers() ([]model.Server, error) {
@@ -323,8 +335,8 @@ func (s *Store) CreateServer(srv model.Server) (secret string, err error) {
 	}
 	var ord int
 	_ = s.db.QueryRow(`SELECT COALESCE(MAX(ord),0)+1 FROM servers`).Scan(&ord)
-	_, err = s.db.Exec(`INSERT INTO servers(id,name,role,address,agent_port,link_transport,reverse,version,os,arch,online,last_seen,created_at,notes,public_ip,cpu,ram,load1,uptime,agent_link,token_hash,key_hash,ord)
-		VALUES(?,?,?,?,?,?,?,?,?,?,0,0,?,?,?,0,0,0,0,'',?,?,?)`, srv.ID, srv.Name, srv.Role, srv.Address, srv.AgentPort, string(srv.LinkTransport), rev, srv.Version, srv.OS, srv.Arch, time.Now().Unix(), srv.Notes, srv.PublicIP, hash, hash, ord)
+	_, err = s.db.Exec(`INSERT INTO servers(id,name,role,address,agent_port,link_transport,reverse,version,os,arch,online,last_seen,created_at,notes,public_ip,cpu,ram,load1,uptime,agent_link,mem_total,disk,disk_total,swap,swap_total,token_hash,key_hash,ord)
+		VALUES(?,?,?,?,?,?,?,?,?,?,0,0,?,?,?,0,0,0,0,'',0,0,0,0,0,?,?,?)`, srv.ID, srv.Name, srv.Role, srv.Address, srv.AgentPort, string(srv.LinkTransport), rev, srv.Version, srv.OS, srv.Arch, time.Now().Unix(), srv.Notes, srv.PublicIP, hash, hash, ord)
 	return secret, err
 }
 
@@ -419,8 +431,8 @@ func (s *Store) RecordReport(rep model.AgentReport) (wasOffline bool, err error)
 		return false, err
 	}
 	wasOffline = !srv.Online
-	_, err = s.db.Exec(`UPDATE servers SET online=1, last_seen=?, version=?, os=?, arch=?, cpu=?, ram=?, load1=?, uptime=?, agent_link=? WHERE id=?`,
-		rep.At.Unix(), rep.Version, rep.OS, rep.Arch, rep.CPUPct, rep.RAMPct, rep.Load1, rep.UptimeSec, rep.AgentLink, rep.ServerID)
+	_, err = s.db.Exec(`UPDATE servers SET online=1, last_seen=?, version=?, os=?, arch=?, cpu=?, ram=?, load1=?, uptime=?, agent_link=?, mem_total=?, disk=?, disk_total=?, swap=?, swap_total=? WHERE id=?`,
+		rep.At.Unix(), rep.Version, rep.OS, rep.Arch, rep.CPUPct, rep.RAMPct, rep.Load1, rep.UptimeSec, rep.AgentLink, rep.MemTotalMB, rep.DiskPct, rep.DiskTotalGB, rep.SwapPct, rep.SwapTotalMB, rep.ServerID)
 	return wasOffline, err
 }
 
