@@ -8,13 +8,27 @@
 
 ## نصب
 
-روی پنل:
+با یک دستور (بدون کلون):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Config7x/Ghost7X/main/scripts/install.sh | sudo bash -s panel
+```
+
+بعد پنل با یک کلمه اجرا می‌شود: `ghost7x` (اگر سرویس بالاست، آدرس پنل را چاپ می‌کند).
+
+یا از روی کلون:
 
 ```bash
 sudo ./scripts/install.sh panel
 ```
 
-روی هر سرور دیگر (توکن یک‌بارمصرف را از صفحه‌ی سرورها بگیرید):
+روی هر سرور دیگر (توکن یک‌بارمصرف را از صفحه‌ی سرورها بگیرید)، با یک دستور:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Config7x/Ghost7X/main/scripts/install.sh | sudo GHOST7X_PANEL_URL=https://panel.example.com GHOST7X_TOKEN=<TOKEN> bash -s agent
+```
+
+یا از روی کلون:
 
 ```bash
 sudo GHOST7X_PANEL_URL=https://panel.example.com GHOST7X_TOKEN=<TOKEN> \
@@ -28,7 +42,7 @@ sudo GHOST7X_PANEL_URL=https://panel.example.com GHOST7X_TOKEN=<TOKEN> \
 3. از سورس می‌سازد؛ اگر ساخت ممکن نبود یا `GHOST7X_USE_PREBUILT=1` دادید، باینری‌های آماده‌ی `binaries/` یا `bin/` را نصب می‌کند.
 4. واحد systemd را می‌نویسد، `daemon-reload` می‌کند و سرویس را با `systemctl is-active` تأیید می‌کند؛ در صورت شکست لاگ سرویس را چاپ می‌کند.
 
-فایل‌های اجرایی در `/usr/local/bin` (`ghost7x-panel`، `ghost7x-agent`، `ghostctl`) و پیکربندی در `/etc/ghost7x` می‌نشیند. داده‌ها در `/var/lib/ghost7x`.
+فایل‌های اجرایی در `/usr/local/bin` (`ghost7x`، `ghost7x-panel`، `ghost7x-agent`، `ghostctl`) و پیکربندی در `/etc/ghost7x` می‌نشیند. داده‌ها در `/var/lib/ghost7x`. دستور `ghost7x` پنل را اجرا می‌کند.
 
 پنل روی `http://SERVER_IP:8443` بالا می‌آید؛ بار اول همان صفحه گذرواژه‌ی مدیر را می‌گیرد. HTTPS با ثبت دامنه در تنظیمات (ACME) یا `-tls-cert`/`-tls-key` فعال می‌شود.
 
