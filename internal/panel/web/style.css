@@ -1,4 +1,4 @@
-/* Ghost7X panel — exact hybrid: BackPack shell + Kariz live map.
+/* Ghost7X panel — exact BackPack structure (0.3.6).
    BackPack: top bar, SERVER strip, pill tab bar (white active pill),
    tunnel cards with Live dropdown + big latency + green sparkline, edit
    dialog with labelled toggle rows + white Save button. Kariz: servers
@@ -121,14 +121,8 @@ p { margin: .35rem 0; }
 .server-strip { max-width: 1240px; margin: 0 auto; padding: 1rem 1rem 0; width: 100%; }
 .strip-head { display: flex; align-items: baseline; gap: .7rem; flex-wrap: wrap; margin-bottom: .6rem; }
 .strip-head h2 { font-size: .8rem; letter-spacing: .08em; color: var(--muted); margin: 0; }
-.srv-grid { display: grid; gap: 1rem; grid-template-columns: repeat(4, 1fr); }
+.srv-grid { display: grid; gap: 1rem; grid-template-columns: repeat(2, 1fr); }
 .srv-stat { display: flex; flex-direction: column; gap: .35rem; }
-
-/* Kariz map header stats: throughput now / tunnels flowing / servers online. */
-.map-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; margin: .7rem 0 .2rem; }
-.map-stat { display: flex; flex-direction: column; gap: .05rem; padding: .55rem .8rem; background: var(--panel-2); border: 1px solid var(--line); border-radius: 11px; }
-.map-stat .k { font-size: .76rem; color: var(--muted); font-weight: 600; }
-.map-stat b { font-size: 1.15rem; font-weight: 800; }
 
 /* BackPack Live dropdown on a tunnel card. */
 .live-select {
@@ -193,18 +187,6 @@ p { margin: .35rem 0; }
 .brand .logo svg { width: 24px; height: 24px; display: block; }
 .brand small { color: var(--muted); font-weight: 600; font-size: .78rem; }
 
-.health-chips { display: flex; gap: .45rem; margin-inline-start: .4rem; flex-wrap: wrap; }
-.chip {
-  display: inline-flex; align-items: center; gap: .35rem;
-  padding: .22rem .6rem; border-radius: 999px; font-size: .78rem; font-weight: 600;
-  border: 1px solid var(--line); background: var(--panel-2); color: var(--muted);
-  white-space: nowrap;
-}
-.chip .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
-.chip.ok { color: var(--ok); border-color: rgba(52, 211, 153, .4); }
-.chip.warn { color: var(--warn); border-color: rgba(251, 191, 36, .4); }
-.chip.err { color: var(--err); border-color: rgba(248, 113, 113, .4); }
-.chip.ok .dot { box-shadow: 0 0 8px currentColor; }
 
 .top-actions { margin-inline-start: auto; display: flex; gap: .4rem; align-items: center; }
 .icon-btn {
@@ -236,13 +218,6 @@ p { margin: .35rem 0; }
   color: #111111; background: #ffffff;
   border-color: transparent;
   box-shadow: 0 2px 12px rgba(0, 0, 0, .35);
-}
-.nav button .nav-badge {
-  margin-inline-start: .25rem;
-  min-width: 20px; height: 20px; padding: 0 .35rem;
-  display: grid; place-items: center;
-  border-radius: 999px; font-size: .72rem; font-weight: 700;
-  background: var(--err); color: #fff;
 }
 
 .shell { max-width: 1240px; margin: 0 auto; padding: 1.1rem 1rem 4rem; width: 100%; }
@@ -416,69 +391,12 @@ pre {
 .meter-row { display: grid; grid-template-columns: 64px 1fr 44px; gap: .5rem; align-items: center; font-size: .8rem; color: var(--muted); }
 .meter-row .mv { text-align: end; color: var(--text); font-weight: 600; }
 
-/* ---- live map ----------------------------------------------------------- */
-
-.map-card { overflow: hidden; }
-.map-head { display: flex; align-items: baseline; gap: .7rem; flex-wrap: wrap; }
-.map-head .hint { margin: 0; }
-.map-wrap {
-  position: relative;
-  margin-top: .6rem;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background:
-    radial-gradient(600px 220px at 50% 0%, rgba(76, 195, 138, .07) 0%, transparent 70%),
-    radial-gradient(circle at 1px 1px, rgba(148, 163, 184, .14) 1px, transparent 0) 0 0 / 22px 22px,
-    var(--bg-2);
-  overflow: hidden;
-}
-.map { width: 100%; height: auto; display: block; }
-.map-trail { fill: none; stroke-width: 2.5; stroke-linecap: round; cursor: pointer; }
-.map-trail-hit { fill: none; stroke: transparent; stroke-width: 16; cursor: pointer; }
-.map-trail.up { stroke: url(#mapGradUp); filter: drop-shadow(0 0 5px rgba(76, 195, 138, .55)); stroke-dasharray: 7 9; animation: dashflow 1.1s linear infinite; }
-.map-trail.degraded { stroke: url(#mapGradMid); filter: drop-shadow(0 0 5px rgba(229, 163, 61, .5)); stroke-dasharray: 3 7; animation: dashflow 2.2s linear infinite; }
-.map-trail.down { stroke: var(--err); opacity: .75; stroke-dasharray: 2 6; }
-.map-trail.off { stroke: var(--grey); opacity: .55; stroke-dasharray: 2 6; }
-@keyframes dashflow { to { stroke-dashoffset: -16; } }
-.map-node { cursor: pointer; }
-.map-node .node-ring { fill: var(--panel-solid); stroke-width: 2; }
-.map-node.up .node-ring { stroke: var(--ok); filter: drop-shadow(0 0 7px rgba(76, 195, 138, .55)); }
-.map-node.down .node-ring { stroke: var(--err); }
-.map-node.off .node-ring { stroke: var(--grey); }
-.map-node text { fill: var(--text); font-size: 12px; font-weight: 700; }
-.map-node .node-sub { fill: var(--muted); font-size: 10px; font-weight: 500; }
-.map-node .node-pulse { fill: none; stroke: var(--err); stroke-width: 1.5; opacity: 0; }
-.map-node.down .node-pulse { animation: nodeping 1.8s ease-out infinite; }
-@keyframes nodeping { 0% { opacity: .8; transform: scale(.6); } 100% { opacity: 0; transform: scale(1.9); } }
-.map-label { fill: var(--muted); font-size: 11px; font-weight: 600; }
-.map-legend { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: .7rem; font-size: .8rem; color: var(--muted); align-items: center; }
-.map-legend span { display: inline-flex; align-items: center; gap: .35rem; }
-.map-legend .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-.map-legend .dot.up { background: var(--ok); box-shadow: 0 0 7px var(--ok); }
-.map-legend .dot.degraded { background: var(--warn); }
-.map-legend .dot.down { background: var(--err); }
-.map-legend .dot.off { background: var(--grey); }
-.map-legend .click-hint { margin-inline-start: auto; }
-
 .empty-map { text-align: center; padding: 2.2rem 1rem 1.8rem; }
 .empty-map .ghost-float { width: 92px; height: 92px; margin: 0 auto .6rem; animation: ghostfloat 3.2s ease-in-out infinite; filter: drop-shadow(0 10px 22px rgba(139, 92, 246, .45)); }
 .empty-map .ghost-float svg { width: 100%; height: 100%; display: block; }
 @keyframes ghostfloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-9px); } }
 .empty-map h3 { font-size: 1.1rem; margin-bottom: .2rem; }
 .empty-map p { color: var(--muted); max-width: 420px; margin: .3rem auto .9rem; }
-.map-callout {
-  display: flex; align-items: center; gap: .7rem; flex-wrap: wrap;
-  margin-top: .8rem; padding: .7rem .9rem;
-  border: 1px dashed var(--line-2); border-radius: 12px;
-  background: var(--accent-soft); font-size: .88rem;
-}
-.map-callout .btn { margin-inline-start: auto; }
-
-.detail-rows { display: grid; gap: .45rem; margin: .8rem 0; font-size: .92rem; }
-.detail-rows .dr { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); padding-bottom: .45rem; }
-.detail-rows .dr:last-child { border-bottom: 0; }
-.detail-rows .k { color: var(--muted); flex: none; }
-.detail-rows .v { text-align: end; overflow-wrap: anywhere; }
 
 /* ---- modal, toast, palette, auth --------------------------------------- */
 
@@ -643,44 +561,75 @@ pre {
 [data-theme="light"] .vbars i.hot { background: #1f2225; }
 [data-theme="light"] .nav button.active { border-color: var(--line-2); box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
 
+/* ---- BackPack-exact components (0.3.6) ------------------------------- */
+
+/* Processor card: BackPack's dashed line instead of segments. */
+.dashline { border-top: 2px dashed var(--line-2); margin: .45rem 0 .1rem; }
+
+/* Dotted grid behind the big latency number + sparkline, like BackPack. */
+.bp-lat.dots {
+  background-image: radial-gradient(circle, var(--line-2) 1px, transparent 1px);
+  background-size: 14px 14px;
+  border-radius: 12px;
+  padding: .6rem .8rem;
+}
+
+/* Quota row: "X / ∞" + segbar + pencil. */
+.quota-row { display: flex; align-items: center; gap: .6rem; padding-top: .55rem; border-top: 1px solid var(--line); }
+.quota-row .segbar { flex: 1; }
+.quota-row .num { font-weight: 700; font-size: .88rem; white-space: nowrap; }
+
+/* Tunnel card footer: "↓ ↑" + four icon buttons. */
+.item-card .ic-foot { justify-content: space-between; align-items: center; }
+.foot-btns { display: inline-flex; gap: .35rem; margin-inline-start: auto; }
+
+/* Online dot next to the state word, like BackPack. */
+.live-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; vertical-align: middle; margin-inline-end: .3rem; }
+.live-dot.up { background: var(--ok); box-shadow: 0 0 7px var(--ok); }
+.live-dot.down { background: var(--grey); }
+
+/* Server glyph before a tunnel name (no flag: the panel has no geo data). */
+.srv-glyph { display: inline-block; width: 22px; height: 22px; vertical-align: -5px; margin-inline-end: .4rem; color: var(--muted); }
+.srv-glyph svg { width: 100%; height: 100%; display: block; }
+
+/* Tunnels header: "Tunnels 4" + Restart all + Add tunnel. */
+.view-head { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; margin-bottom: .8rem; }
+.view-head h2 { margin: 0; font-size: 1.1rem; }
+.count-badge { display: inline-block; min-width: 22px; text-align: center; font-size: .78rem; font-weight: 700; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: .05rem .45rem; vertical-align: 2px; }
+.head-btns { margin-inline-start: auto; display: inline-flex; gap: .5rem; }
+
+/* Edit dialog header: name + subtitle + History button. */
+.te-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .8rem; }
+.te-head h2 { margin: 0; }
+.te-head .hint { margin: .15rem 0 0; }
+.te-head .btn { flex: none; }
+
 /* ---- responsive ---------------------------------------------------------- */
 
 @media (min-width: 1024px) {
-  .stats { grid-template-columns: repeat(4, 1fr); }
+  .stats { grid-template-columns: repeat(3, 1fr); }
   .topbar { padding-inline: 1.4rem; }
 }
 
 @media (max-width: 1023px) {
   .nav { padding: .6rem .8rem 0; }
   .nav button { padding: .45rem .8rem; font-size: .85rem; }
-  .nav button .nav-badge { position: static; margin: 0; }
-  .srv-grid { grid-template-columns: repeat(2, 1fr); }
+    .srv-grid { grid-template-columns: repeat(2, 1fr); }
   .shell { padding: .9rem .8rem 2rem; }
-  .health-chips .chip.hide-m { display: none; }
 }
 
 @media (max-width: 640px) {
   .srv-grid { grid-template-columns: repeat(2, 1fr); }
-  .map-stats { grid-template-columns: repeat(3, 1fr); gap: .5rem; }
-  .map-stat b { font-size: .95rem; }
   .topbar { padding: .45rem .7rem; gap: .45rem; }
   .brand { font-size: .98rem; }
   .brand small { display: none; }
-  .health-chips { display: none; }
-  table { font-size: .85rem; }
+    table { font-size: .85rem; }
   .fw { grid-template-columns: 1fr 1fr; }
   .stat-card .value { font-size: 1.6rem; }
   .cards { grid-template-columns: 1fr; }
-  .map-legend .click-hint { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .map-trail.up, .map-trail.degraded, .map-node.down .node-pulse, .empty-map .ghost-float { animation: none; }
+  .empty-map .ghost-float { animation: none; }
 }
 
-.map-head .btn { margin-inline-start: auto; }
-.map-node { color: var(--muted); }
-.map-node .node-well { stroke-width: 1.6; }
-.map-node.up { color: var(--ok); }
-.map-node.down { color: var(--err); }
-.map-node .node-pulse { transform-box: fill-box; transform-origin: center; }
