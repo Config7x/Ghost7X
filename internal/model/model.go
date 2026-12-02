@@ -278,12 +278,36 @@ type Options struct {
 	SpoofSource string `json:"spoof_source,omitempty"`
 
 	// Product switches.
-	SmartPath           bool    `json:"smart_path,omitempty"`
-	HealthProbe         *bool   `json:"health_probe,omitempty"`
-	Speedtest           *bool   `json:"speedtest,omitempty"`
-	RateLimitMbps       float64 `json:"rate_limit_mbps,omitempty"`
-	QuotaGB             float64 `json:"quota_gb,omitempty"`
-	RestartEveryMinutes int     `json:"restart_every_minutes,omitempty"`
+	SmartPath     bool    `json:"smart_path,omitempty"`
+	HealthProbe   *bool   `json:"health_probe,omitempty"`
+	Speedtest     *bool   `json:"speedtest,omitempty"`
+	RateLimitMbps float64 `json:"rate_limit_mbps,omitempty"`
+	QuotaGB       float64 `json:"quota_gb,omitempty"`
+	// QuotaDirection selects which bytes count toward QuotaGB: "both"
+	// (tx+rx, the default), "upload" (tx only) or "download" (rx only).
+	QuotaDirection string `json:"quota_direction,omitempty"`
+	// QuotaRenewalDay is the day of the month the quota period restarts
+	// (1..28); 0 means the 1st, i.e. the plain calendar month.
+	QuotaRenewalDay     int `json:"quota_renewal_day,omitempty"`
+	RestartEveryMinutes int `json:"restart_every_minutes,omitempty"`
+}
+
+// QuotaDirectionEff returns the effective quota direction.
+func (o Options) QuotaDirectionEff() string {
+	switch o.QuotaDirection {
+	case "upload", "download":
+		return o.QuotaDirection
+	default:
+		return "both"
+	}
+}
+
+// QuotaRenewalDayEff returns the effective renewal day (1..28).
+func (o Options) QuotaRenewalDayEff() int {
+	if o.QuotaRenewalDay < 1 || o.QuotaRenewalDay > 28 {
+		return 1
+	}
+	return o.QuotaRenewalDay
 }
 
 // Bool returns v or the default when the pointer is nil.
@@ -376,6 +400,14 @@ type Forward struct {
 	ID string `json:"id,omitempty"`
 	// ListenPort is opened on the entry for users.
 	ListenPort int `json:"listen_port"`
+	// ListenRule is an optional port rule the panel expands before the
+	// forward reaches an agent: a comma-separated list of ports and ranges,
+	// e.g. "443, 8080-8090", with an optional "=port" suffix that rewrites
+	// the backend port ("2053=53" listens on 2053 and forwards to backend
+	// port 53). At most 1,000 ports per rule. The agent only ever sees the
+	// expanded single-port forwards; ListenRule is kept so the panel can
+	// show the rule the operator wrote.
+	ListenRule string `json:"listen_rule,omitempty"`
 	// Protocol is "tcp", "udp" or "both".
 	Protocol string `json:"protocol,omitempty"`
 	// Backends are host:port on the exit. Several backends are health-checked
@@ -400,6 +432,109 @@ func (f Forward) Proto() string {
 	default:
 		return "tcp"
 	}
+}
+
+// MaxRulePorts caps how many ports one listen rule may expand to.
+const MaxRulePorts = 1000
+
+// ParseListenRule parses a rule like "443, 8080-8090, 2053=53" into the
+// listen ports it opens and, for entries with "=port", the backend port each
+// listen port maps to (0 = keep the backend ports as written). Ranges are
+// inclusive; the total is capped at MaxRulePorts.
+func ParseListenRule(rule string) (ports []int, backendPort map[int]int, err error) {
+	backendPort = map[int]int{}
+	seen := map[int]bool{}
+	for _, part := range strings.Split(rule, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		mapped := 0
+		if i := strings.Index(part, "="); i >= 0 {
+			mapped, err = strconv.Atoi(strings.TrimSpace(part[i+1:]))
+			if err != nil || mapped < 1 || mapped > 65535 {
+				return nil, nil, fmt.Errorf("bad backend port in %q", part)
+			}
+			part = strings.TrimSpace(part[:i])
+		}
+		var lo, hi int
+		if i := strings.Index(part, "-"); i >= 0 {
+			lo, err = strconv.Atoi(strings.TrimSpace(part[:i]))
+			if err != nil {
+				return nil, nil, fmt.Errorf("bad port in %q", part)
+			}
+			hi, err = strconv.Atoi(strings.TrimSpace(part[i+1:]))
+			if err != nil {
+				return nil, nil, fmt.Errorf("bad port in %q", part)
+			}
+		} else {
+			lo, err = strconv.Atoi(part)
+			if err != nil {
+				return nil, nil, fmt.Errorf("bad port %q", part)
+			}
+			hi = lo
+		}
+		if lo < 1 || hi > 65535 || lo > hi {
+			return nil, nil, fmt.Errorf("port range %q is out of 1..65535", part)
+		}
+		for p := lo; p <= hi; p++ {
+			if len(ports) >= MaxRulePorts {
+				return nil, nil, fmt.Errorf("rule expands to more than %d ports", MaxRulePorts)
+			}
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			ports = append(ports, p)
+			if mapped != 0 {
+				backendPort[p] = mapped
+			}
+		}
+	}
+	if len(ports) == 0 {
+		return nil, nil, fmt.Errorf("rule %q opens no ports", rule)
+	}
+	sort.Ints(ports)
+	return ports, backendPort, nil
+}
+
+// ExpandForwards expands every forward that carries a ListenRule into one
+// ordinary single-port forward per port (rewriting backend ports where the
+// rule maps them), and returns the plain forwards unchanged. The expanded
+// copies keep the rule text so the panel can show what the operator wrote.
+func ExpandForwards(in []Forward) ([]Forward, error) {
+	var out []Forward
+	for _, f := range in {
+		if strings.TrimSpace(f.ListenRule) == "" {
+			out = append(out, f)
+			continue
+		}
+		ports, mapped, err := ParseListenRule(f.ListenRule)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range ports {
+			nf := f
+			nf.ListenPort = p
+			if bp, ok := mapped[p]; ok {
+				nf.Backends = rewriteBackendPorts(f.Backends, bp)
+			}
+			out = append(out, nf)
+		}
+	}
+	return out, nil
+}
+
+func rewriteBackendPorts(backends []string, port int) []string {
+	out := make([]string, 0, len(backends))
+	for _, b := range backends {
+		if h, _, err := SplitHostPort(b); err == nil {
+			out = append(out, h+":"+strconv.Itoa(port))
+		} else {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // Tunnel is one carrier between an entry and an exit plus its forward rules.
@@ -499,6 +634,44 @@ func (t Tunnel) Validate() []string {
 	}
 	used := map[int]string{}
 	for i, f := range t.Forwards {
+		// An expanded forward carries both ListenPort (the single port it
+		// serves) and the rule text it came from. The rule is only the
+		// source when no ListenPort is set; otherwise re-checking it would
+		// count every port of the rule once per expanded forward.
+		if strings.TrimSpace(f.ListenRule) != "" && f.ListenPort == 0 {
+			ports, _, err := ParseListenRule(f.ListenRule)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("forward %d: %v", i+1, err))
+				continue
+			}
+			for _, p := range ports {
+				if p == t.CarrierPort {
+					problems = append(problems, fmt.Sprintf("forward %d uses the carrier port %d", i+1, t.CarrierPort))
+				}
+				if prev, ok := used[p]; ok {
+					problems = append(problems, fmt.Sprintf("forward %d repeats port %d already used by forward %s", i+1, p, prev))
+				} else {
+					used[p] = strconv.Itoa(i + 1)
+				}
+			}
+			if len(f.Backends) == 0 {
+				problems = append(problems, fmt.Sprintf("forward %d has no backend", i+1))
+			}
+			for _, b := range f.Backends {
+				if _, _, err := SplitHostPort(b); err != nil {
+					problems = append(problems, fmt.Sprintf("forward %d backend %q is not host:port", i+1, b))
+				}
+			}
+			if f.ProxyProto != "" && f.ProxyProto != "v1" && f.ProxyProto != "v2" {
+				problems = append(problems, fmt.Sprintf("forward %d proxy protocol must be v1, v2 or empty", i+1))
+			}
+			switch f.Proto() {
+			case "tcp", "udp", "both":
+			default:
+				problems = append(problems, fmt.Sprintf("forward %d protocol %q is not tcp/udp/both", i+1, f.Protocol))
+			}
+			continue
+		}
 		if f.ListenPort < 1 || f.ListenPort > 65535 {
 			problems = append(problems, fmt.Sprintf("forward %d: listen port out of range", i+1))
 		}
@@ -530,6 +703,16 @@ func (t Tunnel) Validate() []string {
 	o := t.Options.Effective()
 	if o.Encryption == EncryptionNone {
 		problems = append(problems, "encryption is disabled (red flag: traffic is readable on the path)")
+	}
+	if t.Options.QuotaDirection != "" && t.Options.QuotaDirection != "both" &&
+		t.Options.QuotaDirection != "upload" && t.Options.QuotaDirection != "download" {
+		problems = append(problems, "quota_direction must be both, upload or download")
+	}
+	if t.Options.QuotaRenewalDay < 0 || t.Options.QuotaRenewalDay > 28 {
+		problems = append(problems, "quota_renewal_day must be 1..28")
+	}
+	if t.Options.QuotaGB < 0 {
+		problems = append(problems, "quota_gb must not be negative")
 	}
 	// DSCP and duplicate are checked on the options as the operator wrote
 	// them, NOT on the profile table: a profile's DSCP/duplicate apply
@@ -663,6 +846,7 @@ type AgentReport struct {
 	Tunnels     []TunnelStatus  `json:"tunnels"`
 	NetTxBytes  int64           `json:"net_tx_bytes"`
 	NetRxBytes  int64           `json:"net_rx_bytes"`
+	AgentRSSMB  int64           `json:"agent_rss_mb,omitempty"` // agent process resident memory
 	AgentLink   string          `json:"agent_link,omitempty"`
 	Networks    []NetworkStatus `json:"networks,omitempty"`
 }
@@ -747,6 +931,9 @@ type Server struct {
 	UptimeSec   int64   `json:"uptime_sec"`
 	AgentLink   string  `json:"agent_link,omitempty"`
 	PublicIP    string  `json:"public_ip,omitempty"`
+	// AgentRSSMB is the agent process resident memory in MB, from the last
+	// report; it is not stored in the database.
+	AgentRSSMB int64 `json:"agent_rss_mb,omitempty"`
 }
 
 // RoleLabel translates a role.
