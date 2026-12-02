@@ -29,8 +29,19 @@ type Runtime struct {
 	quic     bool
 	state    *carrierState
 
-	ln  rawListener
-	qln *quicRawListener
+	// chain is the primary transport followed by the fallbacks, in the
+	// order the operator configured them. The dialer rotates through the
+	// rotatable members when the current one keeps failing; the listener
+	// additionally binds one opposite-family member so a rotated dialer
+	// has something to reach.
+	chain      []model.Transport
+	chainIdx   int
+	failStreak int
+	cfgMu      sync.Mutex
+
+	ln       rawListener
+	extraLns []rawListener
+	qln      *quicRawListener
 
 	mu       sync.Mutex
 	sessions []*yamux.Session
@@ -98,6 +109,7 @@ func NewRuntime(o RuntimeOptions) (*Runtime, error) {
 		state:    newCarrierState(cfg),
 		streams:  make(chan net.Conn, 128),
 		logf:     o.Logf,
+		chain:    transportChain(t),
 	}
 	r.mux = !r.quic && (t.Transport.IsMux() || t.EffDirection() == model.Reverse)
 	if t.Transport == model.TransportAuto {
@@ -106,6 +118,102 @@ func NewRuntime(o RuntimeOptions) (*Runtime, error) {
 	r.active.Store(string(t.Transport))
 	r.lastErr.Store("")
 	return r, nil
+}
+
+// transportChain is the primary transport followed by the configured
+// fallbacks, de-duplicated and limited to transports this build implements.
+func transportChain(t model.Tunnel) []model.Transport {
+	seen := map[model.Transport]bool{}
+	var out []model.Transport
+	for _, tr := range append([]model.Transport{t.Transport}, t.Fallbacks...) {
+		if tr == "" || seen[tr] || !tr.IsImplemented() {
+			continue
+		}
+		seen[tr] = true
+		out = append(out, tr)
+	}
+	if len(out) == 0 {
+		out = []model.Transport{model.TransportTCPMux}
+	}
+	return out
+}
+
+// rotatableTransport reports whether a transport can take part in fallback
+// rotation: a multiplexed, non-QUIC, non-raw carrier whose dial and listen
+// paths share the runtime's mux machinery. QUIC has its own connection
+// handling, raw carriers need privileges, and "auto" already rotates
+// internally — none of them can be swapped in by rebuilding the carrier
+// state.
+func rotatableTransport(tr model.Transport) bool {
+	switch tr {
+	case model.TransportTCPMux, model.TransportWSMux, model.TransportWSSMux,
+		model.TransportKCP, model.TransportUDPFEC, model.TransportUDP:
+		return true
+	}
+	return false
+}
+
+// TransportChain returns the fallback chain this runtime was built with.
+func (r *Runtime) TransportChain() []model.Transport {
+	r.cfgMu.Lock()
+	defer r.cfgMu.Unlock()
+	return append([]model.Transport(nil), r.chain...)
+}
+
+// CurrentTransport returns the transport the dialer is currently trying.
+func (r *Runtime) CurrentTransport() model.Transport {
+	r.cfgMu.Lock()
+	defer r.cfgMu.Unlock()
+	if r.chainIdx >= 0 && r.chainIdx < len(r.chain) {
+		return r.chain[r.chainIdx]
+	}
+	return r.cfg.Transport
+}
+
+// ListenerCount is the number of carrier listeners bound (primary + extras).
+func (r *Runtime) ListenerCount() int {
+	return 1 + len(r.extraLns)
+}
+
+// currentConfig snapshots the carrier config and state for one dial.
+func (r *Runtime) currentConfig() (CarrierConfig, *carrierState) {
+	r.cfgMu.Lock()
+	defer r.cfgMu.Unlock()
+	return r.ccfg, r.state
+}
+
+// noteDialSuccess resets the failure streak after a working dial.
+func (r *Runtime) noteDialSuccess() {
+	r.cfgMu.Lock()
+	r.failStreak = 0
+	r.cfgMu.Unlock()
+}
+
+// noteDialFailure counts a failed dial and rotates to the next rotatable
+// transport in the chain once the streak reaches three, so a dead transport
+// is not retried forever. It returns true when a rotation happened.
+func (r *Runtime) noteDialFailure() bool {
+	r.cfgMu.Lock()
+	defer r.cfgMu.Unlock()
+	r.failStreak++
+	if r.failStreak < 3 {
+		return false
+	}
+	for i := 1; i <= len(r.chain); i++ {
+		next := (r.chainIdx + i) % len(r.chain)
+		if next == r.chainIdx {
+			break
+		}
+		if !rotatableTransport(r.chain[next]) {
+			continue
+		}
+		r.chainIdx = next
+		r.failStreak = 0
+		r.ccfg.Transport = r.chain[next]
+		r.state = newCarrierState(r.ccfg)
+		return true
+	}
+	return false
 }
 
 // SecureOptionsFor maps tunnel options to record-layer options.
@@ -177,7 +285,8 @@ func (r *Runtime) Start(ctx context.Context) error {
 		if q, ok := ln.(*quicRawListener); ok {
 			r.qln = q
 		}
-		go r.acceptLoop()
+		go r.acceptLoopOn(ln)
+		r.bindFallbackListener()
 		go r.superviseListener()
 		if r.mux || r.quic {
 			return nil
@@ -212,18 +321,50 @@ func (r *Runtime) Start(ctx context.Context) error {
 	return nil
 }
 
+// bindFallbackListener binds one extra listener for the first chain member
+// of the opposite address family (UDP when the primary is TCP and vice
+// versa), so a dialer that rotated to it has something to reach. Two TCP
+// carriers cannot share one port and neither can two UDP ones, so at most
+// one extra listener is possible without demultiplexing by first bytes —
+// that is the documented limit of fallback listening in this version.
+func (r *Runtime) bindFallbackListener() {
+	primaryUDP := r.cfg.Transport.IsUDP()
+	for _, tr := range r.chain[1:] {
+		if !rotatableTransport(tr) {
+			continue
+		}
+		if tr.IsUDP() == primaryUDP {
+			continue // same family cannot share the carrier port
+		}
+		cfg := r.ccfg
+		cfg.Transport = tr
+		ln, err := listenRawCarrier(cfg)
+		if err != nil {
+			r.logDebug("fallback listener %s: %v", tr, err)
+			continue
+		}
+		r.extraLns = append(r.extraLns, ln)
+		r.logDebug("fallback listener %s bound", tr)
+		go r.acceptLoopOn(ln)
+		return
+	}
+}
+
 // superviseListener logs listener death and allows a later restart.
 func (r *Runtime) superviseListener() {
 	<-r.ctx.Done()
 	if r.ln != nil {
 		_ = r.ln.Close()
 	}
+	for _, ln := range r.extraLns {
+		_ = ln.Close()
+	}
 }
 
-// acceptLoop accepts carrier connections on the listening side.
-func (r *Runtime) acceptLoop() {
+// acceptLoopOn accepts carrier connections on one listener.
+func (r *Runtime) acceptLoopOn(ln rawListener) {
 	for {
-		c, err := r.ln.Accept(r.ctx)
+		c, err := ln.Accept(r.ctx)
 		if err != nil {
 			if r.ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
@@ -334,11 +475,12 @@ func (r *Runtime) Established() bool {
 		return r.healthy()
 	}
 	if r.mux || r.quic {
-		last := r.lastIncoming.Load()
-		if last == 0 {
-			return false
-		}
-		return time.Since(time.Unix(0, last)) < 90*time.Second
+		// A mux/QUIC session lives for hours after a single accept, so
+		// the last-accept timestamp goes stale 90 s later even though the
+		// session is alive (0.3.8: a reverse listener sat at "connecting"
+		// forever while probes succeeded and traffic flowed). Session
+		// liveness is the established signal, as in Ready().
+		return r.healthy()
 	}
 	// Single-stream listener: streams are short-lived, so a recent stream is
 	// the only evidence. Fall back to listener health.
@@ -426,13 +568,18 @@ func (r *Runtime) newestSession() *yamux.Session {
 }
 
 // ensureSession returns a live dial-side yamux session, dialing if needed.
-// Only the dialer side may call this.
+// Only the dialer side may call this. Consecutive dial failures rotate the
+// carrier to the next transport in the fallback chain (see noteDialFailure).
 func (r *Runtime) ensureSession(ctx context.Context) (*yamux.Session, error) {
 	if s := r.newestSession(); s != nil {
 		return s, nil
 	}
-	raw, err := dialRawCarrier(ctx, r.ccfg, r.state)
+	ccfg, state := r.currentConfig()
+	raw, err := dialRawCarrier(ctx, ccfg, state)
 	if err != nil {
+		if r.noteDialFailure() {
+			r.logDebug("primary carrier failing, trying fallback %s", r.CurrentTransport())
+		}
 		return nil, err
 	}
 	// A datagram carrier (KCP) connects without a peer, so the handshake
@@ -441,6 +588,9 @@ func (r *Runtime) ensureSession(ctx context.Context) (*yamux.Session, error) {
 	sc, err := ClientHandshake(raw, r.sec)
 	if err != nil {
 		_ = raw.Close()
+		if r.noteDialFailure() {
+			r.logDebug("primary carrier failing, trying fallback %s", r.CurrentTransport())
+		}
 		return nil, err
 	}
 	_ = sc.SetDeadline(time.Time{})
@@ -455,6 +605,7 @@ func (r *Runtime) ensureSession(ctx context.Context) (*yamux.Session, error) {
 		r.active.Store(name)
 	}
 	r.setErr(nil)
+	r.noteDialSuccess()
 	return sess, nil
 }
 
@@ -603,6 +754,9 @@ func (r *Runtime) Close() error {
 	}
 	if r.ln != nil {
 		_ = r.ln.Close()
+	}
+	for _, ln := range r.extraLns {
+		_ = ln.Close()
 	}
 	r.mu.Lock()
 	for _, s := range r.sessions {
