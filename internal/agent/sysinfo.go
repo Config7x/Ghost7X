@@ -30,6 +30,7 @@ type hostFacts struct {
 	swapTotalMB int64
 	load1       float64
 	uptime      int64
+	rssMB       int64 // this agent process's resident memory
 }
 
 var (
@@ -141,6 +142,21 @@ func hostStats() hostFacts {
 		if len(fields) > 0 {
 			up, _ := strconv.ParseFloat(fields[0], 64)
 			f.uptime = int64(up)
+		}
+	}
+	// Resident memory of this agent process (VmRSS), so the panel can watch
+	// the agent itself, not just the host.
+	if b, err := os.ReadFile("/proc/self/status"); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "VmRSS:") {
+				fields := strings.Fields(line)
+				if len(fields) >= 2 {
+					if kb, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+						f.rssMB = kb / 1024
+					}
+				}
+				break
+			}
 		}
 	}
 	return f
