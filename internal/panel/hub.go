@@ -32,7 +32,14 @@ func NewHub() *Hub {
 	}
 }
 
-// UpdateReport stores a heartbeat and wakes long-pollers.
+// UpdateReport stores a heartbeat and wakes long-pollers. A heartbeat is NOT
+// a configuration change, so it must not bump the revision or wake the
+// long-poll waiters: every sync carries a report, so a bump here wakes every
+// other waiting agent, whose own report bumps it again — the long poll never
+// waits and the agents sync as fast as round-trips allow, hammering the
+// panel's single SQLite connection and CPU (0.3.8: the panel sat at ~60% CPU
+// with two agents online). Only Bump (a real config change) moves the
+// revision. The SSE tick is still published so browsers see fresh reports.
 func (h *Hub) UpdateReport(r model.AgentReport) {
 	h.mu.Lock()
 	h.reports[r.ServerID] = r
@@ -46,7 +53,7 @@ func (h *Hub) UpdateReport(r model.AgentReport) {
 		}
 	}
 	h.mu.Unlock()
-	h.bump()
+	h.publish(nil)
 }
 
 // Report returns the newest report for a server.
@@ -78,7 +85,9 @@ func (h *Hub) TunnelLogs(id string) []LogLine {
 	return out
 }
 
-// AppendLog adds a panel-generated line to a tunnel log.
+// AppendLog adds a panel-generated line to a tunnel log. Like UpdateReport
+// it is not a configuration change: it publishes the SSE tick but does not
+// bump the revision or wake long-polling agents.
 func (h *Hub) AppendLog(tunnelID string, line LogLine) {
 	h.mu.Lock()
 	buf := append(h.logs[tunnelID], line)
@@ -87,7 +96,7 @@ func (h *Hub) AppendLog(tunnelID string, line LogLine) {
 	}
 	h.logs[tunnelID] = buf
 	h.mu.Unlock()
-	h.bump()
+	h.publish(nil)
 }
 
 // Rev is the configuration/state revision agents long-poll on.
