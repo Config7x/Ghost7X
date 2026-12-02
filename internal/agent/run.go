@@ -66,6 +66,9 @@ func Run(ctx context.Context, cfgPath string) error {
 	m.SetLink(cfg.Link)
 	m.SetLogger(logf)
 	defer m.Stop()
+	// Bring up links saved by an earlier run before the first sync: a panel
+	// reachable only via GRE cannot be reached to learn about the GRE link.
+	m.ApplyPersistedNetworks(ctx)
 	go func() {
 		if err := ServeControl(ctx, m, ControlPath(cfg.StateDir)); err != nil {
 			logf("control socket: %v", err)
@@ -103,6 +106,7 @@ func Run(ctx context.Context, cfgPath string) error {
 		}
 		backoff = time.Second
 		since = resp.Rev
+		m.SetUpdatePubkey(resp.Settings["update_pubkey"])
 		m.Apply(ctx, resp.Tunnels)
 		m.ApplyNetworks(ctx, resp.Networks)
 		results = runCommands(ctx, m, resp.Commands)
@@ -148,15 +152,18 @@ func runCommands(ctx context.Context, m *Manager, cmds []command) []commandResul
 	out := make([]commandResult, 0, len(cmds))
 	for _, c := range cmds {
 		var payload struct {
-			TunnelID string `json:"tunnel_id"`
-			Streams  int    `json:"streams"`
-			Seconds  int    `json:"seconds"`
-			Host     string `json:"host"`
-			Port     int    `json:"port"`
-			Count    int    `json:"count"`
-			URL      string `json:"url"`
-			SHA256   string `json:"sha256"`
-			Version  string `json:"version"`
+			TunnelID  string `json:"tunnel_id"`
+			Streams   int    `json:"streams"`
+			Seconds   int    `json:"seconds"`
+			Host      string `json:"host"`
+			Port      int    `json:"port"`
+			Count     int    `json:"count"`
+			Transport string `json:"transport"`
+			URL       string `json:"url"`
+			SHA256    string `json:"sha256"`
+			Version   string `json:"version"`
+			Manifest  string `json:"manifest"`
+			Sig       string `json:"sig"`
 		}
 		_ = json.Unmarshal(c.Payload, &payload)
 		var text string
@@ -177,14 +184,14 @@ func runCommands(ctx context.Context, m *Manager, cmds []command) []commandResul
 				text = out
 			}
 		case "linktest":
-			out, err := m.LinkTest(ctx, payload.Host, payload.Port, payload.Count)
+			out, err := m.LinkTest(ctx, payload.Host, payload.Port, payload.Count, payload.Transport)
 			if err != nil {
 				text = "linktest failed: " + err.Error()
 			} else {
 				text = out
 			}
 		case "update":
-			text = applyAgentUpdate(ctx, m, payload.URL, payload.SHA256, payload.Version)
+			text = applyAgentUpdate(ctx, m, payload.URL, payload.SHA256, payload.Version, payload.Manifest, payload.Sig)
 		default:
 			text = "unknown command: " + c.Kind
 		}
@@ -196,10 +203,21 @@ func runCommands(ctx context.Context, m *Manager, cmds []command) []commandResul
 
 // applyAgentUpdate downloads and verifies a new agent build, swaps it in and
 // restarts the service when running under systemd. The previous binary stays
-// beside it as .previous for a manual rollback.
-func applyAgentUpdate(ctx context.Context, m *Manager, url, sha, ver string) string {
+// beside it as .previous for a manual rollback. When the panel distributed a
+// release public key and a signed manifest came with the command, the
+// signature is re-verified here before anything is installed; without a key
+// the SHA-256 checksum is the only check, as before.
+func applyAgentUpdate(ctx context.Context, m *Manager, url, sha, ver, manifest, sig string) string {
 	if url == "" || sha == "" {
 		return "update failed: manifest carried no url or checksum"
+	}
+	if pubkey := m.UpdatePubkey(); pubkey != "" {
+		if manifest == "" || sig == "" {
+			return "update failed: signed manifest required but not provided"
+		}
+		if err := update.VerifySignature(pubkey, []byte(manifest), sig); err != nil {
+			return "update failed: manifest signature does not verify: " + err.Error()
+		}
 	}
 	bin, err := os.Executable()
 	if err != nil {
@@ -254,6 +272,7 @@ func (m *Manager) Report() model.AgentReport {
 		SwapTotalMB: h.swapTotalMB,
 		Load1:       h.load1,
 		UptimeSec:   h.uptime,
+		AgentRSSMB:  h.rssMB,
 		AgentLink:   string(m.link),
 		Tunnels:     m.Status(),
 		Networks:    m.NetworkStatuses(),
