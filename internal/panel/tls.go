@@ -1,10 +1,14 @@
 package panel
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,11 +82,23 @@ func (a *App) ReloadCertificates() error {
 	return a.certWatch.reload()
 }
 
-// tlsSetup returns the TLS config: files first, then ACME when a domain is
+// tlsSetup returns the TLS config: flag files first, then the operator's
+// own certificate pasted into settings, then ACME when a domain is
 // configured, and nil when the panel is meant to run plain HTTP.
 func (a *App) tlsSetup() (*tls.Config, error) {
 	if a.cfg.TLSCert != "" && a.cfg.TLSKey != "" {
 		w, err := newCertWatcher(a.cfg.TLSCert, a.cfg.TLSKey)
+		if err != nil {
+			return nil, err
+		}
+		a.certWatch = w
+		return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: w.GetCertificate, NextProtos: []string{"h2", "http/1.1"}}, nil
+	}
+	if a.store.Setting("panel_tls_cert") != "" && a.store.Setting("panel_tls_key") != "" {
+		if err := a.writeOwnCertFiles(); err != nil {
+			return nil, err
+		}
+		w, err := newCertWatcher(a.ownCertPath(), a.ownKeyPath())
 		if err != nil {
 			return nil, err
 		}
@@ -101,4 +117,73 @@ func (a *App) tlsSetup() (*tls.Config, error) {
 	}
 	a.acme = m
 	return m.TLSConfig(), nil
+}
+
+// ownCertPath / ownKeyPath are where a pasted own certificate lives on disk.
+func (a *App) ownCertPath() string { return filepath.Join(a.cfg.DataDir, "tls", "own-cert.pem") }
+func (a *App) ownKeyPath() string  { return filepath.Join(a.cfg.DataDir, "tls", "own-key.pem") }
+
+// writeOwnCertFiles writes the settings certificate/key to disk (0600) when
+// both are set. Files are only rewritten when the content changed, so the
+// watcher does not reload spuriously.
+func (a *App) writeOwnCertFiles() error {
+	certPEM := a.store.Setting("panel_tls_cert")
+	keyPEM := a.store.Setting("panel_tls_key")
+	if certPEM == "" || keyPEM == "" {
+		return nil
+	}
+	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
+		return err
+	}
+	dir := filepath.Join(a.cfg.DataDir, "tls")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	for _, item := range []struct{ path, data string }{
+		{a.ownCertPath(), certPEM},
+		{a.ownKeyPath(), keyPEM},
+	} {
+		if old, err := os.ReadFile(item.path); err == nil && string(old) == item.data {
+			continue
+		}
+		if err := os.WriteFile(item.path, []byte(item.data), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateOwnCertPair checks a settings update that touches the own
+// certificate: the effective pair must parse, and exactly one half set is
+// an error. Masked ("saved:…") values mean "keep what is stored".
+func (a *App) validateOwnCertPair(body map[string]string) error {
+	cert, key := a.store.Setting("panel_tls_cert"), a.store.Setting("panel_tls_key")
+	if v, ok := body["panel_tls_cert"]; ok && !strings.HasPrefix(v, "saved:") {
+		cert = v
+	}
+	if v, ok := body["panel_tls_key"]; ok && !strings.HasPrefix(v, "saved:") {
+		key = v
+	}
+	if cert == "" && key == "" {
+		return nil
+	}
+	if cert == "" || key == "" {
+		return errors.New("panel_tls_cert and panel_tls_key must be set together")
+	}
+	if _, err := tls.X509KeyPair([]byte(cert), []byte(key)); err != nil {
+		return errors.New("panel certificate and key do not form a valid pair: " + err.Error())
+	}
+	return nil
+}
+
+// certFingerprint returns a short fingerprint of a PEM certificate for the
+// settings view, so the UI can show "a certificate is set" without ever
+// echoing the certificate itself.
+func certFingerprint(certPEM string) string {
+	block, _ := pem.Decode([]byte(certPEM))
+	if block == nil {
+		return "set"
+	}
+	sum := sha256.Sum256(block.Bytes)
+	return hex.EncodeToString(sum[:8])
 }
