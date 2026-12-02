@@ -362,20 +362,25 @@ func (m *Manager) rebuildGroups() {
 				bind = "0.0.0.0"
 			}
 			forward := f
-			runID := id
+			run := r
 			p := &tunnel.Path{
 				TunnelID: id,
 				Forward:  forward,
 				Open:     r.rt.Open,
+				// The closure must NOT lock m.mu: Status() calls it through
+				// Candidates() while already holding m.mu, and a second lock
+				// deadlocks the agent after its first heartbeat (0.3.6: the
+				// entry agent synced once, then hung in Report forever).
+				// The run pointer is safe to capture: rebuildGroups runs at
+				// the end of every Apply and after every Restart, so the
+				// closures always point at the current runs; a stale one
+				// only reads atomics and Established() on a stopped runtime.
 				Health: func() (float64, float64, bool) {
-					m.mu.Lock()
-					rr := m.runs[runID]
-					m.mu.Unlock()
-					if rr == nil {
+					if run == nil || run.rt == nil {
 						return 0, 100, false
 					}
-					rtt, loss, up := rr.health()
-					return rtt, loss, up && rr.rt.Established()
+					rtt, loss, up := run.health()
+					return rtt, loss, up && run.rt.Established()
 				},
 			}
 			groupMembers[gkey] = append(groupMembers[gkey], member{runID: id, path: p})
