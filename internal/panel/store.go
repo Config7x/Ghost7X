@@ -175,6 +175,9 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	// The database holds agent secrets and session ids: it must never be
+	// readable by other users on a shared host.
+	_ = os.Chmod(path, 0o600)
 	// Databases created before reverse agents existed lack this column; the
 	// error is "duplicate column name" for every newer database.
 	_, _ = db.Exec(`ALTER TABLE servers ADD COLUMN reverse_key TEXT NOT NULL DEFAULT ''`)
@@ -928,6 +931,133 @@ func (s *Store) UsageMonth(tunnelID string) (tx, rx int64) {
 	_ = s.db.QueryRow(`SELECT COALESCE(SUM(tx),0), COALESCE(SUM(rx),0) FROM usage_daily
 		WHERE tunnel_id=? AND day LIKE ?`, tunnelID, month).Scan(&tx, &rx)
 	return tx, rx
+}
+
+// UsageTotal returns the all-time totals for one tunnel ("" = all tunnels).
+func (s *Store) UsageTotal(tunnelID string) (tx, rx int64) {
+	q := `SELECT COALESCE(SUM(tx),0), COALESCE(SUM(rx),0) FROM usage_daily`
+	var args []any
+	if tunnelID != "" {
+		q += ` WHERE tunnel_id=?`
+		args = append(args, tunnelID)
+	}
+	_ = s.db.QueryRow(q, args...).Scan(&tx, &rx)
+	return tx, rx
+}
+
+// quotaPeriod returns the [start, end) day bounds of the quota period that
+// contains today for the given renewal day (1..28; 1 = calendar month).
+func quotaPeriod(renewalDay int, now time.Time) (string, string) {
+	if renewalDay < 1 || renewalDay > 28 {
+		renewalDay = 1
+	}
+	start := time.Date(now.Year(), now.Month(), renewalDay, 0, 0, 0, 0, time.Local)
+	if now.Day() < renewalDay {
+		start = start.AddDate(0, -1, 0)
+	}
+	return start.Format("2006-01-02"), start.AddDate(0, 1, 0).Format("2006-01-02")
+}
+
+// UsagePeriod returns the totals for the quota period containing today.
+func (s *Store) UsagePeriod(tunnelID string, renewalDay int) (tx, rx int64) {
+	from, to := quotaPeriod(renewalDay, time.Now())
+	_ = s.db.QueryRow(`SELECT COALESCE(SUM(tx),0), COALESCE(SUM(rx),0) FROM usage_daily
+		WHERE tunnel_id=? AND day>=? AND day<?`, tunnelID, from, to).Scan(&tx, &rx)
+	return tx, rx
+}
+
+// ResetUsage deletes every usage row for one tunnel ("" = all tunnels) and
+// clears its quota-warning flags so a fresh period can warn again. Tunnels,
+// servers and events are untouched.
+func (s *Store) ResetUsage(tunnelID string) error {
+	if tunnelID == "" {
+		if _, err := s.db.Exec(`DELETE FROM usage`); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`DELETE FROM usage_daily`); err != nil {
+			return err
+		}
+		_, err := s.db.Exec(`DELETE FROM settings WHERE k LIKE 'quota_warn_%'`)
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM usage WHERE tunnel_id=?`, tunnelID); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM usage_daily WHERE tunnel_id=?`, tunnelID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM settings WHERE k LIKE ?`, "quota_warn_"+tunnelID+"_%")
+	return err
+}
+
+// RenameTunnel changes only a tunnel's name. It never touches anything else,
+// so the agents keep running the tunnel unchanged.
+func (s *Store) RenameTunnel(id, name string) error {
+	res, err := s.db.Exec(`UPDATE tunnels SET name=?, updated_at=? WHERE id=?`, name, time.Now().Unix(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ReorderTunnels assigns positions 1..N to the given tunnel IDs, in order.
+// The list must contain every tunnel exactly once.
+func (s *Store) ReorderTunnels(ids []string) error {
+	all, err := s.ListTunnels()
+	if err != nil {
+		return err
+	}
+	if len(ids) != len(all) {
+		return fmt.Errorf("order must list all %d tunnels", len(all))
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			return fmt.Errorf("tunnel %s listed twice", id)
+		}
+		seen[id] = true
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		res, err := tx.Exec(`UPDATE tunnels SET ord=?, updated_at=? WHERE id=?`, i+1, time.Now().Unix(), id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("tunnel %s not found", id)
+		}
+	}
+	return tx.Commit()
+}
+
+// NetworkInUseByServer reports whether deleting a network would cut the
+// address a server is reached at: true when a server's address is one of the
+// network's own tunnel addresses (the /32s). The peer endpoints are the
+// servers' public addresses by design and do not count.
+func (s *Store) NetworkInUseByServer(n model.Network) (string, bool) {
+	servers, err := s.ListServers()
+	if err != nil {
+		return "", false
+	}
+	addrs := map[string]bool{}
+	for _, a := range []string{n.AAddress, n.BAddress} {
+		if h := strings.TrimSpace(strings.TrimSuffix(a, "/32")); h != "" {
+			addrs[h] = true
+		}
+	}
+	for _, srv := range servers {
+		if host := hostOf(srv.Address); addrs[host] {
+			return srv.Name, true
+		}
+	}
+	return "", false
 }
 
 // PruneUsage drops minute buckets older than days.
