@@ -1,5 +1,20 @@
 # Contributing
 
+Contributions are welcome — bug fixes, new transports, panel improvements,
+docs. The project is bilingual: user-facing strings (panel, errors) must
+have both Persian and English text.
+
+## How to contribute
+
+1. Fork the repository and create a branch from `main`.
+2. Make the change, with a test that fails without the fix when it is a bug.
+3. Run the checks below. All of them must pass.
+4. Open a pull request using the PR template. One change per PR; keep
+   behaviour changes separate from pure refactors.
+
+Bug reports and feature requests use the issue templates. Security problems
+are **not** public issues — see [SECURITY.md](SECURITY.md).
+
 ## قبل از ارسال تغییر
 
 ```bash
