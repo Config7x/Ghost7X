@@ -1,34 +1,241 @@
-# Ghost7X
+<p align="center">
+  <img src="assets/logo.svg" alt="Ghost7X" width="120">
+</p>
 
-ابزار تونل و مدیریت سرور به زبان Go: پنل وب، ایجنت، و تونل با ۱۶ حامل مختلف.
+<h1 align="center">Ghost7X</h1>
 
-> وضعیت پروژه: هسته‌ی تونل، پنل و ایجنت کامل و تست‌شده است؛ تلگرام (با `/servers`، `/server`، `/tunnels`، `/tunnel`، `/mute` و گزارش دوره‌ای)، شبکه‌های خصوصی GRE/VXLAN، اسپیدتست از مسیر تونل، کوتا و محدودیت ترافیک، تست لینک، اتصال معکوس ایجنت، آپدیت با rollback و کانال stable/beta، CLI، گواهی خودکار ACME، نصب‌کننده‌ی خودکار و اسکریپت تست پذیرش هم پیاده شده‌اند. فهرست دقیق تغییرها در `CHANGELOG.md` آمده است.
+<p align="center">
+  <b>Go tunnel manager with a central panel, 16 transports, smart path switching and a Telegram bot.</b>
+</p>
 
-## اجزا
+<p align="center">
+  <a href="https://github.com/Config7x/Ghost7X/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Config7x/Ghost7X?logo=github&label=release&color=8b5cf6" alt="Latest release">
+  </a>
+  <a href="https://github.com/Config7x/Ghost7X/actions/workflows/ci.yml">
+    <img src="https://github.com/Config7x/Ghost7X/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
+  <a href="go.mod">
+    <img src="https://img.shields.io/github/go-mod/go-version/Config7x/Ghost7X?logo=go&label=Go&color=8b5cf6" alt="Go version">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/Config7x/Ghost7X?color=8b5cf6" alt="License">
+  </a>
+  <a href="https://github.com/Config7x/Ghost7X/stargazers">
+    <img src="https://img.shields.io/github/stars/Config7x/Ghost7X?style=flat&logo=github&color=8b5cf6" alt="GitHub stars">
+  </a>
+</p>
 
-| جزء | مسیر | کار |
-|---|---|---|
-| پنل | `cmd/panel` | رابط وب، API، دیتابیس SQLite، مدیریت سرورها، تونل‌ها و شبکه‌ها |
-| ایجنت | `cmd/agent` | روی هر سرور اجرا می‌شود، تونل و لینک خصوصی را بالا می‌آورد |
-| CLI | `cmd/ghostctl` | بررسی پیکربندی، وضعیت زنده، تست سرعت و تست لینک |
-| تونل | `internal/tunnel` | حامل‌ها، لایه‌ی رمز AEAD، FEC، Smart Path، اسپیدتست |
-| شبکه | `internal/agent/netplan.go` | ساخت و نگهداری لینک GRE/VXLAN با فرمان‌های `ip` |
-| تست لینک | `internal/linktest` | RTT/jitter/loss روی TCP و ICMP و پیشنهاد ترنسپورت |
-| تلگرام | `internal/telegram` | ربات مدیریتی با پراکسی و قفل چت مدیر |
+<p align="center">
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="README_FA.md">فارسی</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/Config7x/Ghost7X/releases">Releases</a>
+</p>
 
-## نصب
+---
 
-روی سرور تازه‌ی Ubuntu یا Debian (با systemd):
+## What is Ghost7X?
+
+Ghost7X manages tunnels between an **entry server** (where users connect) and
+an **exit server** (where traffic leaves to the internet) — the classic
+Iran ⇄ abroad setup. One **panel** controls every server and tunnel, an
+**agent** runs on each server, and a **CLI** (`ghostctl`) covers checks and
+diagnostics. The panel UI is Persian/English, RTL-aware, and the tunnel
+engine speaks 16 transports, from plain TCP to QUIC, KCP and hand-crafted
+raw carriers.
+
+## Highlights
+
+| Area | What you get |
+|---|---|
+| **Tunnel engine** | 16 transports, AEAD + X25519 record encryption, adaptive FEC, Smart Path (new connections move to the fastest measured path, with hysteresis and instant failover), Chameleon camouflage with a rotating time-key |
+| **Panel** | Dashboard with a live map, servers, tunnels and GRE/VXLAN networks, per-tunnel speed test with charts, monthly quotas and rate limits, encrypted backup/restore, automatic HTTPS (ACME), auto-update with rollback (stable/beta channels), Ctrl+K command palette, first-run tour |
+| **Agents** | One agent per server, enrolled with a one-time token, controlled from the panel over a reverse connection (default port 29001), re-pairing and per-server keys |
+| **Telegram bot** | Status, servers, tunnels, restart, speed test, mute and periodic reports — from your phone |
+| **CLI** | `ghostctl status`, `tunnels`, `restart`, `diagnose`, `speedtest`, `linktest`, `token`, `pin`, `check`, `doctor` |
+| **Testing** | `go test ./...` plus a two-server acceptance script that exercises a real tunnel end to end |
+
+## Quick Start
+
+### 1. Install the panel
+
+On a fresh Ubuntu/Debian server (with systemd), one command downloads and
+installs it — no clone needed:
 
 ```bash
-sudo ./scripts/install.sh panel    # پنل روی پورت 8443
-sudo GHOST7X_PANEL_URL=https://panel.example.com GHOST7X_TOKEN=<TOKEN> \
-  ./scripts/install.sh agent      # روی هر سرور دیگر
+curl -fsSL https://raw.githubusercontent.com/Config7x/Ghost7X/main/scripts/install.sh | sudo bash -s panel
 ```
 
-اسکریپت پیش‌نیازها را نصب می‌کند، اگر Go نبود خودش نصب می‌کند (اول `golang-go` از مخزن، بعد tarball رسمی)، از سورس می‌سازد و واحد systemd را راه می‌اندازد. بدون Go هم می‌توان از باینری‌های آماده‌ی `binaries/` استفاده کرد: `GHOST7X_USE_PREBUILT=1`. جزئیات و عیب‌یابی در [`docs/operations.md`](docs/operations.md).
+Then run it with one word — the tool's name:
 
-## ساخت
+```bash
+ghost7x
+```
+
+The installer installs the prerequisites, installs Go if it is missing (first
+`golang-go` from the distribution, then the official tarball), builds from
+source and starts the panel as a systemd service. Without Go it can use the
+prebuilt binaries from a release archive instead (`GHOST7X_USE_PREBUILT=1`).
+`ghost7x` starts the panel on port 8443; if the service is already running it
+just prints the panel address.
+
+Open `http://SERVER_IP:8443`. On first run the setup page asks for the admin
+password. Data lives in `/var/lib/ghost7x/ghost7x.db`. HTTPS is enabled with
+a domain + ACME, or with `-tls-cert` / `-tls-key`.
+
+Prefer to clone first? `git clone https://github.com/Config7x/Ghost7X.git`,
+then `sudo ./scripts/install.sh panel` from the checkout.
+
+### 2. Install an agent on every other server
+
+In the panel, add the server and copy its enrollment token, then on that
+server, one command:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Config7x/Ghost7X/main/scripts/install.sh | sudo GHOST7X_PANEL_URL=https://panel.example.com GHOST7X_TOKEN=<TOKEN> bash -s agent
+```
+
+Or from a clone:
+
+```bash
+sudo GHOST7X_PANEL_URL=https://panel.example.com GHOST7X_TOKEN=<TOKEN> \
+  ./scripts/install.sh agent
+```
+
+Installing an agent without `GHOST7X_PANEL_URL` / `GHOST7X_TOKEN` does not
+start the service — it only tells you what is missing. The equivalent manual
+flow is:
+
+```bash
+bin/agent enroll -panel https://panel.example.com -token <TOKEN> -config /etc/ghost7x/agent.json
+bin/agent -config /etc/ghost7x/agent.json
+```
+
+The agent talks to `ghostctl` over the local socket
+`/var/lib/ghost7x/agent.sock`.
+
+### 3. Create a tunnel
+
+In the panel, open the tunnel wizard: pick the entry and exit servers, a
+transport, the tunnel port and the forwarded ports. For a first deployment,
+**TCP** is the simplest starting point.
+
+### 4. Check it
+
+```bash
+ghostctl status     # live report from the agent (JSON)
+ghostctl tunnels    # tunnel states
+```
+
+Or in the panel: Dashboard → tunnel status, and **Health Check** on the
+server page. If you are unsure which transport to use, run a link test — it
+measures RTT/jitter/loss over TCP and ICMP and recommends a transport:
+
+```bash
+ghostctl linktest -host 203.0.113.2 -port 443
+```
+
+## Architecture
+
+```mermaid
+flowchart TB
+    OP([Operator]) -->|HTTPS :8443| PANEL[Panel<br/>web UI + API + SQLite]
+    TG([Telegram]) -->|bot API| PANEL
+    PANEL -->|reverse control :29001| IR[Agent — entry]
+    PANEL -->|reverse control :29001| KH[Agent — exit]
+    IR <-->|tunnel · 16 transports<br/>AEAD + FEC + Smart Path| KH
+    IR -->|forwards ports| USERS([Users / services])
+    KH -->|exit to the internet| NET([Internet])
+```
+
+- The **panel** is the only thing the operator touches: it keeps all state in
+  SQLite and talks to agents over a reverse control connection.
+- The **agents** move the traffic. Each tunnel binds a public port on the
+  entry agent and forwards it through the tunnel to the exit agent.
+- The **Telegram bot** is configured in the panel (bot token + admin chat)
+  and drives the same API the web UI uses.
+
+## Transports
+
+| Transport | Description | Needs root / CAP_NET_RAW |
+|---|---|---|
+| `tcp` | Plain TCP | No |
+| `tcpmux` | TCP with yamux multiplexing | No |
+| `ws` / `wss` | WebSocket / WebSocket + TLS | No |
+| `ws-mux` / `wss-mux` | WebSocket with multiplexing | No |
+| `quic` | QUIC (UDP) | No |
+| `kcp` / `udp-kcp-fec` | KCP over UDP, with FEC | No |
+| `udp` | Plain UDP with minimal ARQ, no FEC | No |
+| `pck` | PCK (TCP-based) | No |
+| `stealth` | Stealth mode (TCP) | No |
+| `paqet` | KCP inside hand-crafted TCP segments | Yes |
+| `xdi` | ICMP echo carrier | Yes |
+| `ip-spoof` | IPv4 with a spoofed source, direct only | Yes |
+| `auto` | tcpmux + kcp + ws at once, with failover | No |
+
+The `paqet`, `xdi` and `ip-spoof` carriers use raw sockets on Linux. For
+`ip-spoof`, set `spoof_source`; the far side learns your real address from
+the packets themselves and answers there.
+
+## Panel
+
+Dashboard, servers, tunnels, networks, speed test, usage, log, health and
+settings (Telegram, backup, ACME, update) — with a live map, a speed-test
+page with charts, a Ctrl+K command palette, tunnel rename, quota/limit
+fields in the wizard, a monthly usage bar, inline help and a first-run tour.
+
+**Quotas and limits.** The tunnel wizard takes a monthly quota (GB) and a
+rate limit (Mbps). Usage is summed from real agent traffic; crossing the
+quota switches the tunnel off, and at 80% a one-time warning is recorded in
+the log, the panel and Telegram. Zero means unlimited.
+
+**Private networks (GRE/VXLAN).** In *Networks*, give two servers, a link
+type, tunnel addresses (/32) and, for VXLAN, a VNI. The panel fills the
+public endpoints from the servers' addresses and the agent builds the link
+with `ip link` / `ip addr` / `ip route` and reports its state. The host
+kernel must have the `gre` or `vxlan` module (`modprobe gre` / `modprobe vxlan`).
+
+**Backup and updates.** Backups are encrypted (Argon2id + ChaCha20-Poly1305).
+Updates follow the stable/beta channels, verify an ed25519 signature and a
+SHA-256 checksum, never downgrade, and ask separately before a major-version
+change. A panel update keeps the previous binary and rolls back
+automatically if the new version is not healthy within 30 seconds.
+
+## Telegram bot
+
+Set the bot token and admin chat in the panel settings, then pair the chat
+with the panel's pairing code. Commands:
+
+| Command | What it does |
+|---|---|
+| `/status` | Server and tunnel status |
+| `/servers` and `/server NAME` | Server list, and one server's details (address, link transport, version, load, uptime, its tunnels) |
+| `/tunnels` and `/tunnel NAME` | Tunnel list, and one tunnel's details (transport, direction, active carrier, RTT/loss, today's traffic, last failure cause, forwarded ports) |
+| `/restart [name]` | Restart one tunnel or all |
+| `/speedtest [name]` | Speed test through the tunnel |
+| `/mute 30m\|2h\|1d` and `/unmute` | Silence notifications (up to 30 days); `/mute` alone shows the remaining time |
+| `/report 6h\|12h\|24h\|off` | Periodic status reports |
+
+While muted, notifications and periodic reports stop, but command replies
+still work. The mute deadline is stored in the panel settings and survives a
+restart.
+
+## CLI
+
+```bash
+ghostctl status            # live report from the agent (JSON)
+ghostctl tunnels           # tunnel states
+ghostctl restart <id>      # restart a tunnel
+ghostctl diagnose <id>     # health samples
+ghostctl speedtest <id> -streams 4 -seconds 10
+ghostctl linktest -host 203.0.113.2 -port 443
+ghostctl transports | check -config ... | keygen | doctor
+ghostctl token             # show (masked or full) tokens of a config
+ghostctl pin -host ...     # pin the SPKI / TLS certificate of a host
+```
+
+## Build
 
 ```bash
 go build ./...
@@ -37,125 +244,65 @@ go build -o bin/agent ./cmd/agent
 go build -o bin/ghostctl ./cmd/ghostctl
 ```
 
-## اجرای پنل
+Go 1.26.2 or newer is required (`go.mod`).
 
-```bash
-bin/panel -listen 0.0.0.0:8443 -data-dir /var/lib/ghost7x
-```
-
-بار اول صفحه‌ی راه‌اندازی باز می‌شود و گذرواژه‌ی مدیر را می‌گیرد. داده‌ها در `<data-dir>/ghost7x.db` ذخیره می‌شوند.
-
-### گواهی HTTPS
-
-در تنظیمات پنل دامنه و ایمیل را وارد کنید و «گواهی خودکار فعال» را روشن نگه دارید. پنل با ACME (Let's Encrypt) روی همان پورت TLS گواهی می‌گیرد و در `<data-dir>/acme` کش می‌کند. برای گواهی دستی، `-tls-cert` و `-tls-key` را بدهید؛ فایل‌ها هنگام تغییر خودکار دوباره خوانده می‌شوند و `SIGHUP` هم بارگذاری مجدد را اجباری می‌کند.
-
-## ثبت ایجنت
-
-```bash
-bin/agent enroll -panel https://panel.example.com -token <TOKEN> -config /etc/ghost7x/agent.json
-bin/agent -config /etc/ghost7x/agent.json
-```
-
-ایجنت روی سوکت محلی `/var/lib/ghost7x/agent.sock` با `ghostctl` حرف می‌زند.
-
-## حامل‌ها
-
-| حامل | توضیح | نیاز به root |
-|---|---|---|
-| `tcp` | TCP ساده | نه |
-| `tcpmux` | TCP با yamux | نه |
-| `ws` / `wss` | WebSocket / WebSocket+TLS | نه |
-| `ws-mux` / `wss-mux` | WebSocket با multiplex | نه |
-| `quic` | QUIC (UDP) | نه |
-| `kcp` / `udp-kcp-fec` | KCP روی UDP، با FEC | نه |
-| `udp` | UDP ساده با ARQ حداقلی، بدون FEC | نه |
-| `pck` | PCK (TCP مبدل) | نه |
-| `stealth` | حالت پنهان‌کار | نه |
-| `paqet` | KCP داخل سگمنت‌های TCP دست‌ساز | بله (CAP_NET_RAW) |
-| `xdi` | حامل ICMP echo | بله (CAP_NET_RAW) |
-| `ip-spoof` | IPv4 با منبع جعلی، فقط جهت direct | بله (CAP_NET_RAW) |
-| `auto` | tcpmux + kcp + ws به‌طور همزمان با failover | نه |
-
-حامل‌های `paqet`، `xdi` و `ip-spoof` روی لینوکس با raw socket کار می‌کنند و نیاز به `CAP_NET_RAW` دارند. برای `ip-spoof` گزینه‌ی `spoof_source` را تنظیم کنید؛ طرف مقابل آدرس واقعی شما را از خود بسته‌ها یاد می‌گیرد و پاسخ را همان‌جا می‌فرستد.
-
-## کوتا و محدودیت
-
-در جادوگر تونل، سهمیه‌ی ماهانه (گیگابایت) و محدودیت سرعت (Mbps) را وارد کنید. مصرف از ترافیک واقعی ایجنت در جدول `usage_daily` جمع می‌شود؛ عبور از سهمیه تونل را خاموش می‌کند و در ۸۰٪ هشدار یک‌باره در لاگ، پنل و تلگرام ثبت می‌شود. صفر یعنی بی‌نهایت.
-
-## شبکه‌های خصوصی GRE/VXLAN
-
-از بخش «شبکه‌ها» دو سرور، نوع لینک، آدرس‌های تونل (/32) و برای VXLAN شماره‌ی VNI را بدهید. پنل نقطه‌های عمومی را از آدرس سرورها پر می‌کند و ایجنت با `ip link`/`ip addr`/`ip route` لینک را می‌سازد و وضعیت را گزارش می‌کند. برای ساخت لینک، هسته‌ی میزبان باید ماژول `gre` یا `vxlan` داشته باشد.
-
-## اسپیدتست و تست لینک
-
-دکمه‌ی «تست سرعت» روی هر تونل، چند استریم رمزگذاری‌شده تا سینک خروجی باز می‌کند و Mbps میانگین، اوج، صدک ۹۵، RTT و افت بسته را برمی‌گرداند؛ همان تست از تلگرام با `/speedtest <نام تونل>` هم در دسترس است. «تست لینک» روی یک سرور، RTT/jitter/loss را با TCP و ICMP می‌سنجد و حامل پیشنهادی را می‌گوید.
-
-## تلگرام
-
-در تنظیمات پنل، توکن ربات و چت مدیر را بدهید؛ سپس چت را با کد جفت‌سازی پنل به حساب وصل کنید. دستورها:
-
-| دستور | کار |
-|---|---|
-| `/status` | وضعیت سرورها و تونل‌ها |
-| `/servers` و `/server NAME` | فهرست سرورها و جزئیات یک سرور |
-| `/tunnels` و `/tunnel NAME` | فهرست تونل‌ها و جزئیات یک تونل |
-| `/restart [نام]` | راه‌اندازی دوباره‌ی یک تونل یا همه |
-| `/speedtest [نام]` | تست سرعت از مسیر تونل |
-| `/mute 30m\|2h\|1d` و `/unmute` | خاموش/روشن کردن اعلان‌ها تا ۳۰ روز |
-| `/report 6h\|12h\|24h\|off` | گزارش دوره‌ای وضعیت |
-
-در بازه‌ی mute اعلان‌ها و گزارش دوره‌ای ارسال نمی‌شوند ولی پاسخ دستورها می‌آید. مهلت mute در تنظیمات پنل ذخیره می‌شود و با ری‌استارت از دست نمی‌رود.
-
-## CLI
-
-```bash
-ghostctl status            # گزارش زنده‌ی ایجنت (JSON)
-ghostctl tunnels           # وضعیت تونل‌ها
-ghostctl restart <id>      # راه‌اندازی دوباره
-ghostctl diagnose <id>     # نمونه‌های سلامت
-ghostctl speedtest <id> -streams 4 -seconds 10
-ghostctl linktest -host 203.0.113.2 -port 443
-ghostctl transports | check -config ... | keygen | doctor
-```
-
-## عیب‌یابی
-
-- پورت باز نیست: `ss -lntup | grep <port>` و فایروال سرور را بررسی کنید.
-- حامل raw خطای permission می‌دهد: با `CAP_NET_RAW` اجرا کنید یا `sudo setcap cap_net_raw+ep bin/agent`.
-- لینک GRE/VXLAN خطای `Unknown device type` می‌دهد: ماژول کرنل را بارگذاری کنید (`modprobe gre` یا `modprobe vxlan`).
-- لاگ پنل و ایجنت روی stderr می‌رود؛ با systemd در journalctl دیده می‌شود.
-
-## مستندات
-
-راهنمای نصب و بهره‌برداری، شبکه‌های خصوصی و CLI در [`docs/`](docs/README.md) است.
-
-## تست
+## Testing
 
 ```bash
 go test ./... -count=1
 go test -race ./internal/agent ./internal/panel ./internal/tunnel -count=1
 ```
 
-تست‌های حامل‌های raw روی loopback اجرا می‌شوند و اگر میزبان `CAP_NET_RAW` نداشته باشد با پیام روشن رد می‌شوند.
+Raw-carrier tests run on loopback; if the host has no `CAP_NET_RAW` they
+fail with a clear message instead of a hang.
 
-### تست پذیرش روی دو سرور
+### Two-server acceptance test
+
+`scripts/acceptance-test.sh` runs five checks against a live panel, from a
+machine that can reach the panel (and SSH into the exit server for the outage
+test):
 
 ```bash
-PANEL_URL=https://panel.example.com PANEL_ADMIN_PASS=<از Vault> TUNNEL=main \
+PANEL_URL=https://panel.example.com PANEL_ADMIN_PASS=... TUNNEL=main \
 PROBE_URL=http://ENTRY_IP:8080/ EXIT_SSH=root@exit-host SMART_GROUP=main-group \
   ./scripts/acceptance-test.sh
 ```
 
-برقراری تونل، ترافیک عبوری، اسپیدتست از مسیر، قطع ایجنت و دیدن هشدار و بازگشت، و سریع‌ترین بودن مسیر فعال را می‌سنجد. کد خروج ۰ یعنی همه قبول، ۱ شکست، ۲ فقط بخشی رد‌شده (متغیر لازم داده نشده).
+1. Both agents online and the tunnel reports "up".
+2. Real traffic through the tunnel's public port (`PROBE_URL`).
+3. Speed test through the live carrier (panel speedtest API).
+4. Stop the exit agent: the tunnel goes down, an alert appears, then it recovers.
+5. The active path in a Smart group is the fastest measured one.
 
----
+Exit code `0` means all passed, `1` a test failed, `2` only skips (a
+required variable was not given). The script needs `curl` and `jq`.
+The two-server run itself is still pending — the script is ready, the
+environment was not.
 
-## English summary
+## Troubleshooting
 
-Ghost7X is a Go tunnel manager: a web panel (`cmd/panel`), an agent (`cmd/agent`), a CLI (`cmd/ghostctl`) and a tunnel engine with 16 carriers, AEAD record encryption, FEC and smart path selection. It ships a Persian/English RTL panel with a live map, a tunnel wizard, monthly quotas and rate limits, GRE/VXLAN private links, a real throughput test through the tunnel, a link test that recommends a carrier, an encrypted backup/restore flow, a Telegram bot and automatic HTTPS certificates through ACME.
+- **Port not open:** `ss -lntup | grep <port>` and the server firewall.
+- **Raw carrier permission error:** run with `CAP_NET_RAW`, or
+  `sudo setcap cap_net_raw+ep bin/agent`.
+- **GRE/VXLAN `Unknown device type`:** load the kernel module
+  (`modprobe gre` or `modprobe vxlan`).
+- **Logs:** panel and agent log to stderr; under systemd, see them with
+  `journalctl -u ghost7x-panel` / `journalctl -u ghost7x-agent`.
 
-Build with `go build ./...`; the panel keeps its state in SQLite under `-data-dir`. Install on a fresh Ubuntu/Debian server with `sudo ./scripts/install.sh panel` (it installs Go when missing and builds from source) or from the prebuilt `binaries/` with `GHOST7X_USE_PREBUILT=1`. A two-server acceptance test lives in `scripts/acceptance-test.sh`. See `CHANGELOG.md`.
+## Documentation
+
+- [Installation & operations](docs/operations.md) — panel and agent install,
+  systemd, backup, updates, troubleshooting.
+- [Private networks](docs/networks.md) — GRE/VXLAN links and serving through them.
+- [CLI](docs/cli.md) — every `ghostctl` command.
+- [Changelog](CHANGELOG.md) — what changed in each version.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and feature requests go
+through the issue templates; security problems are **not** public issues —
+see [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT, see `LICENSE`.
+MIT, see [LICENSE](LICENSE).
