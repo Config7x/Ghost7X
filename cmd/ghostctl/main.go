@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -64,12 +65,14 @@ func usage() {
   version              print the build version
   transports           list carriers and whether this build can run them
   check [-config FILE] validate a tunnel config (JSON object or array;
-                        - or no -config reads stdin)
+                        - or no -config reads stdin; -json prints the
+                        values in effect; unknown keys are rejected)
   keygen [-n BYTES]    print a random base64 token
   token [-config FILE] print a config's tunnel tokens (masked; -show, -json)
   pin -host H          print the TLS pins of a host (-port 443, -json)
   doctor               report whether this host can run the raw carriers
   status               live report from the local agent (JSON)
+                        [-watch] [-json] (exit 3 when a tunnel is down/degraded)
   tunnels              tunnel states from the local agent (JSON)
   restart ID            restart one tunnel on the local agent
   diagnose ID           show the last health samples of a tunnel
@@ -101,6 +104,7 @@ func transports() {
 func check(args []string) {
 	fs := flag.NewFlagSet("check", flag.ExitOnError)
 	path := fs.String("config", "-", "path to a JSON tunnel config, - for stdin")
+	jsonOut := fs.Bool("json", false, "print the config with the values in effect as JSON")
 	_ = fs.Parse(args)
 	data, err := readConfig(*path)
 	if err != nil {
@@ -112,11 +116,21 @@ func check(args []string) {
 		fmt.Fprintf(os.Stderr, "check: %v\n", err)
 		os.Exit(1)
 	}
+	// Show the values in effect, not just the ones written down.
+	for i := range tunnels {
+		tunnels[i].Options = tunnels[i].Options.Effective()
+	}
+	if *jsonOut {
+		raw, _ := json.MarshalIndent(tunnels, "", "  ")
+		fmt.Println(string(raw))
+	}
 	bad := 0
 	for i, t := range tunnels {
 		problems := t.Validate()
 		if len(problems) == 0 {
-			fmt.Printf("ok    %s (%s)\n", nameOr(t.Name, i), t.Transport)
+			if !*jsonOut {
+				fmt.Printf("ok    %s (%s)\n", nameOr(t.Name, i), t.Transport)
+			}
 			continue
 		}
 		bad++
@@ -138,12 +152,17 @@ func nameOr(n string, i int) string {
 }
 
 func parseTunnels(data []byte) ([]model.Tunnel, error) {
+	dec := func(v any) error {
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.DisallowUnknownFields()
+		return d.Decode(v)
+	}
 	var list []model.Tunnel
-	if err := json.Unmarshal(data, &list); err == nil {
+	if err := dec(&list); err == nil {
 		return list, nil
 	}
 	var one model.Tunnel
-	if err := json.Unmarshal(data, &one); err != nil {
+	if err := dec(&one); err != nil {
 		return nil, err
 	}
 	return []model.Tunnel{one}, nil
