@@ -1,7 +1,11 @@
-/* Ghost7X panel — BackPack-style redesign (v0.3.3+).
+/* Ghost7X panel — exact hybrid: BackPack shell + Kariz live map.
+   BackPack: top bar, SERVER strip, pill tab bar (white active pill),
+   tunnel cards with Live dropdown + big latency + green sparkline, edit
+   dialog with labelled toggle rows + white Save button. Kariz: servers
+   are wells on the horizon, tunnels are water channels (flowing green
+   pulse / broken red pulse / stopped dashed empty), Night/Dawn themes.
    Soft grey gradient ground (never pure black), green live accent, cyan
-   kept only for the brand mark and primary buttons; sidebar on desktop,
-   bottom tab bar on phones. No external assets. */
+   kept only for the brand mark; sidebar removed. No external assets. */
 
 :root {
   --bg: #232629;
@@ -32,7 +36,6 @@
   --radius-sm: 10px;
   --shadow: 0 18px 40px -28px rgba(0, 0, 0, .8);
   --lift: 0 22px 50px -24px rgba(0, 0, 0, .95);
-  --sidebar-w: 248px;
   --topbar-h: 60px;
   --spring: cubic-bezier(.22, 1, .36, 1);
   font-synthesis: none;
@@ -113,31 +116,53 @@ p { margin: .35rem 0; }
 
 .app-shell { min-height: 100vh; }
 
-.sidebar {
-  position: fixed;
-  inset-inline-start: 0;
-  top: 0;
-  bottom: 0;
-  width: var(--sidebar-w);
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  gap: .5rem;
-  padding: 1rem .8rem;
-  background: var(--panel);
-  border-inline-end: 1px solid var(--line);
-}
+/* ---- BackPack shell: SERVER strip + pill tab bar (no sidebar) -------- */
 
-.sidebar .side-foot {
-  margin-top: auto;
-  padding: .7rem .6rem;
-  border-top: 1px solid var(--line);
-  font-size: .8rem;
-  color: var(--muted);
-  display: grid;
-  gap: .3rem;
+.server-strip { max-width: 1240px; margin: 0 auto; padding: 1rem 1rem 0; width: 100%; }
+.strip-head { display: flex; align-items: baseline; gap: .7rem; flex-wrap: wrap; margin-bottom: .6rem; }
+.strip-head h2 { font-size: .8rem; letter-spacing: .08em; color: var(--muted); margin: 0; }
+.srv-grid { display: grid; gap: 1rem; grid-template-columns: repeat(4, 1fr); }
+.srv-stat { display: flex; flex-direction: column; gap: .35rem; }
+
+/* Kariz map header stats: throughput now / tunnels flowing / servers online. */
+.map-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; margin: .7rem 0 .2rem; }
+.map-stat { display: flex; flex-direction: column; gap: .05rem; padding: .55rem .8rem; background: var(--panel-2); border: 1px solid var(--line); border-radius: 11px; }
+.map-stat .k { font-size: .76rem; color: var(--muted); font-weight: 600; }
+.map-stat b { font-size: 1.15rem; font-weight: 800; }
+
+/* BackPack Live dropdown on a tunnel card. */
+.live-select {
+  margin-inline-start: auto; width: auto; flex: none;
+  padding: .22rem .55rem; font-size: .78rem; font-weight: 700;
+  border-radius: 999px; border: 1px solid var(--line-2);
+  background: var(--panel-2); cursor: pointer;
 }
-.sidebar .side-foot b { color: var(--text); }
+.live-select.live { color: var(--ok); border-color: rgba(52, 211, 153, .4); }
+.live-select.paused { color: var(--warn); border-color: rgba(251, 191, 36, .4); }
+
+/* BackPack labelled toggle rows (edit dialog). The checkbox itself is
+   already styled as a switch elsewhere in this file. */
+.trow {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: .55rem 0; border-bottom: 1px solid var(--line);
+  font-size: .92rem; font-weight: 600; cursor: pointer;
+}
+.trow:last-of-type { border-bottom: 0; }
+.trow small { display: block; font-size: .78rem; font-weight: 400; color: var(--muted); }
+.trow input[type="checkbox"] { align-self: center; }
+.more-opt { margin-top: .7rem; }
+.more-opt summary { cursor: pointer; font-weight: 700; padding: .5rem 0; color: var(--text); }
+.modal.wide { width: min(680px, 100%); }
+
+/* Bell button badge (problem count). */
+.icon-btn { position: relative; }
+.bell-badge {
+  position: absolute; top: -5px; inset-inline-end: -5px;
+  min-width: 18px; height: 18px; padding: 0 .3rem;
+  display: grid; place-items: center;
+  border-radius: 999px; background: var(--err); color: #fff;
+  font-size: .68rem; font-weight: 800; line-height: 1;
+}
 
 .main-col {
   min-height: 100vh;
@@ -191,32 +216,36 @@ p { margin: .35rem 0; }
 .icon-btn:hover { color: var(--text); border-color: var(--line-2); }
 .icon-btn svg { width: 19px; height: 19px; display: block; }
 
-/* nav: vertical in the sidebar on desktop, fixed bottom tab bar on phones */
-.nav { display: flex; flex-direction: column; gap: .2rem; }
+/* nav: BackPack pill tab bar under the SERVER strip (all widths). */
+.nav {
+  max-width: 1240px; margin: 0 auto; padding: .7rem 1rem 0; width: 100%;
+  display: flex; flex-direction: row; gap: .35rem;
+  overflow-x: auto; scrollbar-width: none;
+}
+.nav::-webkit-scrollbar { display: none; }
 .nav button {
   position: relative;
-  display: flex; align-items: center; gap: .65rem;
-  background: transparent; color: var(--muted); border: 1px solid transparent;
-  padding: .6rem .75rem; border-radius: 11px; cursor: pointer; font: inherit;
-  font-weight: 600; text-align: start; width: 100%;
-  border-inline-start: 3px solid transparent;
+  display: inline-flex; align-items: center; gap: .45rem;
+  background: var(--panel); color: var(--muted); border: 1px solid var(--line);
+  padding: .5rem .95rem; border-radius: 999px; cursor: pointer; font: inherit;
+  font-weight: 600; text-align: start; width: auto; flex: none; white-space: nowrap;
 }
-.nav button svg { width: 19px; height: 19px; flex: none; }
-.nav button:hover { color: var(--text); background: var(--panel-2); }
+.nav button svg { width: 18px; height: 18px; flex: none; }
+.nav button:hover { color: var(--text); border-color: var(--line-2); }
 .nav button.active {
   color: #111111; background: #ffffff;
-  border-inline-start-color: transparent;
+  border-color: transparent;
   box-shadow: 0 2px 12px rgba(0, 0, 0, .35);
 }
 .nav button .nav-badge {
-  margin-inline-start: auto;
+  margin-inline-start: .25rem;
   min-width: 20px; height: 20px; padding: 0 .35rem;
   display: grid; place-items: center;
   border-radius: 999px; font-size: .72rem; font-weight: 700;
   background: var(--err); color: #fff;
 }
 
-.shell { max-width: 1180px; margin: 0 auto; padding: 1.1rem 1rem 4rem; width: 100%; }
+.shell { max-width: 1240px; margin: 0 auto; padding: 1.1rem 1rem 4rem; width: 100%; }
 
 /* ---- cards, stats ------------------------------------------------------- */
 
@@ -293,8 +322,10 @@ button.btn, .btn {
   display: inline-flex; align-items: center; gap: .4rem; justify-content: center;
 }
 .btn:hover { border-color: var(--line-2); background: var(--panel-3); }
-.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 700; }
-.btn.primary:hover { filter: brightness(1.08); background: var(--accent); }
+.btn.primary { background: #ffffff; color: #111111; border-color: transparent; font-weight: 700; }
+.btn.primary:hover { filter: brightness(.94); background: #ffffff; }
+[data-theme="light"] .btn.primary { background: #111111; color: #ffffff; }
+[data-theme="light"] .btn.primary:hover { background: #111111; filter: brightness(1.25); }
 .btn.danger { color: var(--err); border-color: rgba(248, 113, 113, .35); }
 .btn.small { padding: .28rem .6rem; font-size: .82rem; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
@@ -615,48 +646,23 @@ pre {
 /* ---- responsive ---------------------------------------------------------- */
 
 @media (min-width: 1024px) {
-  .main-col { padding-inline-start: var(--sidebar-w); }
   .stats { grid-template-columns: repeat(4, 1fr); }
   .topbar { padding-inline: 1.4rem; }
 }
 
 @media (max-width: 1023px) {
-  .sidebar {
-    top: auto; bottom: 0; inset-inline: 0;
-    width: auto; height: auto;
-    flex-direction: row;
-    padding: .35rem .4rem calc(.35rem + env(safe-area-inset-bottom, 0px));
-    border-inline-end: 0;
-    border-top: 1px solid var(--line);
-    background: rgba(35, 38, 41, .94);
-  }
-  [data-theme="light"] .sidebar { background: rgba(255, 255, 255, .94); }
-  .sidebar .side-foot { display: none; }
-  .nav {
-    flex-direction: row; flex: 1;
-    overflow-x: auto; scrollbar-width: none; gap: .15rem;
-  }
-  .nav::-webkit-scrollbar { display: none; }
-  .nav button {
-    flex-direction: column; gap: .15rem;
-    width: auto; flex: none;
-    min-width: 58px;
-    padding: .4rem .55rem .35rem;
-    font-size: .68rem; font-weight: 600;
-    border-inline-start: 0;
-    border-top: 3px solid transparent;
-    border-radius: 9px;
-    justify-content: center; align-items: center; text-align: center;
-  }
-  .nav button svg { width: 20px; height: 20px; }
-  .nav button.active { border-top-color: transparent; background: #ffffff; color: #111111; }
-  .nav button .nav-badge { margin: 0; position: absolute; top: 2px; inset-inline-end: 6px; }
-  .main-col { padding-bottom: 74px; }
+  .nav { padding: .6rem .8rem 0; }
+  .nav button { padding: .45rem .8rem; font-size: .85rem; }
+  .nav button .nav-badge { position: static; margin: 0; }
+  .srv-grid { grid-template-columns: repeat(2, 1fr); }
   .shell { padding: .9rem .8rem 2rem; }
   .health-chips .chip.hide-m { display: none; }
 }
 
 @media (max-width: 640px) {
+  .srv-grid { grid-template-columns: repeat(2, 1fr); }
+  .map-stats { grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+  .map-stat b { font-size: .95rem; }
   .topbar { padding: .45rem .7rem; gap: .45rem; }
   .brand { font-size: .98rem; }
   .brand small { display: none; }
@@ -674,6 +680,7 @@ pre {
 
 .map-head .btn { margin-inline-start: auto; }
 .map-node { color: var(--muted); }
+.map-node .node-well { stroke-width: 1.6; }
 .map-node.up { color: var(--ok); }
 .map-node.down { color: var(--err); }
 .map-node .node-pulse { transform-box: fill-box; transform-origin: center; }
