@@ -2,6 +2,8 @@ package panel
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +30,7 @@ type updateCheck struct {
 	Available bool            `json:"available"`
 	Major     bool            `json:"major"`
 	Manifest  update.Manifest `json:"manifest"`
+	Body      []byte          `json:"-"` // raw manifest body (signature input)
 	LastCheck string          `json:"last_check,omitempty"`
 	Error     string          `json:"error,omitempty"`
 }
@@ -52,6 +55,7 @@ func (a *App) checkUpdate(ctx context.Context) updateCheck {
 		return out
 	}
 	out.Manifest = m
+	out.Body = body
 	out.Available = update.Compare(version.Version, m.Version) < 0
 	out.Major = out.Available && update.MajorChanged(version.Version, m.Version)
 	return out
@@ -70,7 +74,20 @@ func (a *App) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 // handleUpdateApply runs an update. Panel updates are performed by a detached
 // helper that swaps the binary and rolls back if the new build is unhealthy;
 // agents are updated one at a time over their existing link.
+//
+// Two inputs are accepted:
+//   - JSON {"target":"panel"|"agents","confirm_major":bool} — the normal flow,
+//     which fetches the manifest and downloads the new build.
+//   - multipart/form-data with a "file" part (the new binary) plus optional
+//     "target", "version" and "sha256" fields — the offline install from a
+//     file. A supplied sha256 is verified; without one the file is used as
+//     given. For target=agents the file is placed in <data>/bin under its
+//     release name so agents can download it from the panel.
 func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		a.handleUpdateApplyFile(w, r)
+		return
+	}
 	var req struct {
 		Target       string `json:"target"` // panel | agents
 		ConfirmMajor bool   `json:"confirm_major"`
@@ -98,7 +115,7 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Target {
 	case "agents":
-		ok, err := a.scheduleAgentUpdates(chk.Manifest)
+		ok, err := a.scheduleAgentUpdates(chk.Manifest, chk.Body)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -110,6 +127,100 @@ func (a *App) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "restarting": true, "to": chk.Manifest.Version})
+	}
+}
+
+// handleUpdateApplyFile installs an update from an uploaded binary file.
+func (a *App) handleUpdateApplyFile(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(512 << 20); err != nil {
+		writeErr(w, 400, "cannot read upload: "+err.Error())
+		return
+	}
+	target := r.FormValue("target")
+	ver := r.FormValue("version")
+	wantSHA := strings.ToLower(strings.TrimSpace(r.FormValue("sha256")))
+	f, hdr, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, 400, "upload a file in the \"file\" field")
+		return
+	}
+	defer f.Close()
+	dir := filepath.Join(a.cfg.DataDir, "updates")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	name := filepath.Base(hdr.Filename)
+	if name == "" || name == "." {
+		name = "ghost7x-upload"
+	}
+	tmp, err := os.CreateTemp(dir, ".upload-*")
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(f, 512<<20)); err != nil {
+		_ = tmp.Close()
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	gotSHA := hex.EncodeToString(h.Sum(nil))
+	if wantSHA != "" && !strings.EqualFold(gotSHA, wantSHA) {
+		writeErr(w, 400, "checksum mismatch: got "+gotSHA+" want "+wantSHA)
+		return
+	}
+	if err := os.Chmod(tmpName, 0o755); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if ver == "" {
+		ver = strings.TrimSuffix(name, filepath.Ext(name))
+	}
+	switch target {
+	case "agents":
+		// Agents fetch the file from the panel's /download endpoint, which
+		// only serves the known release names from <data>/bin.
+		if !downloadAliases[name] {
+			writeErr(w, 400, "agent file name must be one of the release binary names (e.g. ghost7x-agent-linux-amd64)")
+			return
+		}
+		binDir := filepath.Join(a.cfg.DataDir, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		dst := filepath.Join(binDir, name)
+		if err := os.Rename(tmpName, dst); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		m := update.Manifest{Version: ver, Agent: update.Artifact{URL: a.panelURL(r) + "/download/" + name, SHA256: gotSHA}}
+		if ok, err := a.scheduleAgentUpdates(m, nil); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		} else {
+			a.store.AddEvent(model.Event{Kind: "update", Level: "info", Message: "agent update from file queued: " + ver})
+			writeJSON(w, 200, map[string]any{"ok": true, "queued": ok, "version": ver, "sha256": gotSHA})
+			return
+		}
+	default:
+		dst := filepath.Join(dir, name)
+		if err := os.Rename(tmpName, dst); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if err := a.startSelfUpdateFromFile(ver, dst); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "restarting": true, "to": ver, "sha256": gotSHA})
 	}
 }
 
@@ -126,6 +237,13 @@ func (a *App) startSelfUpdate(m update.Manifest) error {
 	if err != nil {
 		return err
 	}
+	return a.startSelfUpdateFromFile(m.Version, newBin)
+}
+
+// startSelfUpdateFromFile runs the self-update helper with an already
+// downloaded (or uploaded) binary.
+func (a *App) startSelfUpdateFromFile(version string, newBin string) error {
+	dir := filepath.Join(a.cfg.DataDir, "updates")
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -149,7 +267,7 @@ func (a *App) startSelfUpdate(m update.Manifest) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	a.store.AddEvent(model.Event{Kind: "update", Level: "info", Message: "panel update to " + m.Version + " starting; helper " + strconv.Itoa(cmd.Process.Pid)})
+	a.store.AddEvent(model.Event{Kind: "update", Level: "info", Message: "panel update to " + version + " starting; helper " + strconv.Itoa(cmd.Process.Pid)})
 	// Give the HTTP answer time to reach the browser, then let the helper
 	// see this process exit and swap the binary.
 	time.AfterFunc(700*time.Millisecond, func() { os.Exit(0) })
@@ -178,8 +296,11 @@ func (a *App) healthURL() string {
 
 // scheduleAgentUpdates queues the agent update on one server at a time and,
 // when the setting is on, restarts each server's tunnels one at a time after
-// its agent reported back.
-func (a *App) scheduleAgentUpdates(m update.Manifest) (int, error) {
+// its agent reported back. The manifest body and signature travel with the
+// command so an agent that knows the release public key can re-verify the
+// update itself before installing it (body may be nil for file uploads,
+// which carry no signature).
+func (a *App) scheduleAgentUpdates(m update.Manifest, body []byte) (int, error) {
 	if m.Agent.URL == "" {
 		return 0, errors.New("manifest carries no agent build")
 	}
@@ -188,6 +309,10 @@ func (a *App) scheduleAgentUpdates(m update.Manifest) (int, error) {
 		return 0, err
 	}
 	payload := map[string]any{"url": m.Agent.URL, "sha256": m.Agent.SHA256, "version": m.Version}
+	if len(body) > 0 {
+		payload["manifest"] = string(body)
+		payload["sig"] = m.Sig
+	}
 	restart := a.store.Setting("update_restart_tunnels") == "1"
 	go func() {
 		for _, srv := range servers {
@@ -201,6 +326,10 @@ func (a *App) scheduleAgentUpdates(m update.Manifest) (int, error) {
 			if err != nil {
 				continue
 			}
+			// A queued command is a config change for the agent: wake its
+			// long poll at once (heartbeats alone no longer bump the
+			// revision).
+			a.hub.Bump()
 			a.store.AddEvent(model.Event{Kind: "update", Level: "info", Subject: srv.ID, Message: "agent update queued: " + srv.Name})
 			deadline := time.Now().Add(3 * time.Minute)
 			for time.Now().Before(deadline) {
@@ -217,6 +346,7 @@ func (a *App) scheduleAgentUpdates(m update.Manifest) (int, error) {
 						continue
 					}
 					if cid, err := a.store.EnqueueCommand(srv.ID, "restart_tunnel", map[string]any{"tunnel_id": t.ID}); err == nil {
+						a.hub.Bump()
 						for i := 0; i < 30; i++ {
 							time.Sleep(2 * time.Second)
 							if c, err := a.store.CommandResult(cid); err == nil && c.Done {
