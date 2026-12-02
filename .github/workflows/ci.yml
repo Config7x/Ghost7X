@@ -1,0 +1,69 @@
+name: CI
+
+# Every push and pull request is built, vetted, formatted and tested.
+# The Go version comes from go.mod (currently >= 1.26.2).
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify formatting
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt'd:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Check installer syntax
+        run: bash -n scripts/install.sh
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        # internal/tunnel is tested separately below: its UDP/raw-socket
+        # transports (quic, kcp, udp, xdi, paqet, ip-spoof) need CAP_NET_RAW
+        # and fail with a permission error on a restricted runner.
+        run: go test $(go list ./... | grep -v 'internal/tunnel') -count=1 -timeout 10m
+
+      - name: Test internal/tunnel
+        # Same tests, but the test binary runs with CAP_NET_RAW so the
+        # raw-socket transports can open their sockets. This is a real
+        # kernel capability on the runner, not a mock: the tests still move
+        # real traffic over loopback.
+        run: |
+          go test -c -o /tmp/tunnel.test ./internal/tunnel
+          sudo setcap cap_net_raw+ep /tmp/tunnel.test
+          /tmp/tunnel.test -test.timeout 10m
+
+      - name: Test with the race detector
+        # CONTRIBUTING.md asks for -race on the concurrent packages.
+        # internal/tunnel runs through the setcap'd binary for the same
+        # raw-socket reason as above.
+        run: |
+          go test ./internal/agent ./internal/panel -race -count=1 -timeout 10m
+          go test -c -race -o /tmp/tunnel-race.test ./internal/tunnel
+          sudo setcap cap_net_raw+ep /tmp/tunnel-race.test
+          /tmp/tunnel-race.test -test.timeout 10m
