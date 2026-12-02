@@ -1,0 +1,8 @@
+# Keep Go dependencies up to date (weekly, one PR per update batch).
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
