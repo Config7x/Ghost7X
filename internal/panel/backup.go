@@ -180,10 +180,10 @@ func (a *App) restore(doc *backupDoc) error {
 		}
 	}
 	for i, s := range doc.Servers {
-		if _, err := tx.Exec(`INSERT INTO servers(id,name,role,address,agent_port,link_transport,reverse,version,os,arch,online,last_seen,created_at,notes,public_ip,cpu,ram,load1,uptime,agent_link,token_hash,key_hash,ord)
-			VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,0,0,0,0,'',?,?,?)`,
+		if _, err := tx.Exec(`INSERT INTO servers(id,name,role,address,agent_port,link_transport,reverse,version,os,arch,online,last_seen,created_at,notes,public_ip,cpu,ram,load1,uptime,agent_link,mem_total,disk,disk_total,swap,swap_total,token_hash,key_hash,ord)
+			VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,0,0,0,0,'',?,?,?,?,?,?,?,?)`,
 			s.ID, s.Name, s.Role, s.Address, s.AgentPort, string(s.LinkTransport), boolInt(s.Reverse), s.Version, s.OS, s.Arch,
-			s.LastSeen.Unix(), s.CreatedAt.Unix(), s.Notes, s.PublicIP, s.TokenHash, s.KeyHash, i); err != nil {
+			s.LastSeen.Unix(), s.CreatedAt.Unix(), s.Notes, s.PublicIP, s.MemTotalMB, s.DiskPct, s.DiskTotalGB, s.SwapPct, s.SwapTotalMB, s.TokenHash, s.KeyHash, i); err != nil {
 			return err
 		}
 	}
