@@ -60,6 +60,21 @@ type App struct {
 
 	usageLast map[string]usagePair
 
+	// Alert state: first-seen down time per tunnel/server, whether the
+	// delayed down alert already fired for the current episode, down
+	// timestamps in the last hour (unstable detection) and streams-full
+	// warnings already sent.
+	alertMu         sync.Mutex
+	downSince       map[string]time.Time
+	downAlerted     map[string]bool
+	downHistory     map[string][]time.Time
+	unstableAlerted map[string]time.Time
+	streamFullWarn  map[string]bool
+
+	// restartLast records the last scheduled auto-restart per tunnel.
+	restartMu   sync.Mutex
+	restartLast map[string]time.Time
+
 	// menuToken authorises the on-server terminal menu from loopback.
 	menuToken string
 }
@@ -93,6 +108,14 @@ func New(cfg Config, logger *log.Logger) (*App, error) {
 	st, err := Open(cfg.DBPath)
 	if err != nil {
 		return nil, err
+	}
+	// The panel listen address can come from a setting (applied on the next
+	// panel restart): it only applies when the listen address is still the
+	// default — an explicit -listen flag or GHOST7X_LISTEN wins.
+	if cfg.Listen == ":8080" {
+		if v := st.Setting("panel_listen"); v != "" {
+			cfg.Listen = v
+		}
 	}
 	a := &App{
 		cfg:     cfg,
@@ -154,6 +177,9 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy",
 			"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; base-uri 'none'; form-action 'self'")
+		if a.tlsActive() {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -242,10 +268,14 @@ func (a *App) monitor(ctx context.Context) {
 	offline := time.NewTicker(10 * time.Second)
 	tunnelTick := time.NewTicker(15 * time.Second)
 	quotaTick := time.NewTicker(60 * time.Second)
+	restartTick := time.NewTicker(60 * time.Second)
+	updateTick := time.NewTicker(24 * time.Hour)
 	prune := time.NewTicker(6 * time.Hour)
 	defer offline.Stop()
 	defer tunnelTick.Stop()
 	defer quotaTick.Stop()
+	defer restartTick.Stop()
+	defer updateTick.Stop()
 	defer prune.Stop()
 
 	lastStates := map[string]model.TunnelState{}
@@ -260,12 +290,34 @@ func (a *App) monitor(ctx context.Context) {
 			a.flushUsage()
 		case <-quotaTick.C:
 			a.enforceQuotas()
+		case <-restartTick.C:
+			a.checkRestartTimers()
+		case <-updateTick.C:
+			a.checkUpdateDaily()
 		case <-prune.C:
-			a.store.PruneEvents(30)
+			days := a.retentionDays()
+			a.store.PruneEvents(days)
 			a.store.PruneSessions()
-			a.store.PruneUsage(30)
+			a.store.PruneUsage(days)
 		}
 	}
+}
+
+// checkUpdateDaily runs the update check once a day and tells the operator
+// once per version when an update is available.
+func (a *App) checkUpdateDaily() {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	chk := a.checkUpdate(ctx)
+	if chk.Error != "" || !chk.Available {
+		return
+	}
+	if a.store.Setting("update_notified_version") == chk.Manifest.Version {
+		return
+	}
+	_ = a.store.SetSetting("update_notified_version", chk.Manifest.Version)
+	a.store.AddEvent(model.Event{Kind: "update", Level: "info", Message: "update available: " + chk.Manifest.Version})
+	a.notifyTelegram("⬆️ به‌روزرسانی " + chk.Manifest.Version + " در دسترس است")
 }
 
 func (a *App) checkOffline() {
@@ -277,44 +329,112 @@ func (a *App) checkOffline() {
 		_ = a.store.SetOffline(srv.ID)
 		a.store.AddEvent(model.Event{Kind: "server", Level: "error", Subject: srv.ID, Message: srv.Name + " went offline"})
 		a.hub.Publish("event", map[string]any{"kind": "server", "level": "error", "message": srv.Name + " went offline"})
-		if a.telegramAlerting() {
+		if a.alertKindEnabled("alert_down") && !a.inQuietPeriod() {
 			a.notifyTelegram(fmt.Sprintf("⚠️ سرور %s آفلاین شد", srv.Name))
 		}
 	}
 }
 
-// enforceQuotas turns a tunnel off when its calendar-month traffic passes the
-// configured quota and warns once at 80%.
+// checkRestartTimers restarts tunnels whose RestartEveryMinutes interval
+// has elapsed. The timer is per tunnel, counts from the last restart (or
+// from creation on the first run), and only fires for enabled tunnels.
+func (a *App) checkRestartTimers() {
+	tunnels, err := a.store.ListTunnels()
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	for _, t := range tunnels {
+		mins := t.Options.RestartEveryMinutes
+		if mins <= 0 || !t.Enabled {
+			continue
+		}
+		a.restartMu.Lock()
+		if a.restartLast == nil {
+			a.restartLast = map[string]time.Time{}
+		}
+		last, ok := a.restartLast[t.ID]
+		if !ok {
+			last = t.CreatedAt
+		}
+		next := last.Add(time.Duration(mins) * time.Minute)
+		if now.Before(next) {
+			a.restartMu.Unlock()
+			continue
+		}
+		a.restartLast[t.ID] = now
+		a.restartMu.Unlock()
+		for _, srv := range []string{t.Entry, t.Exit} {
+			_, _ = a.store.EnqueueCommand(srv, "restart_tunnel", map[string]string{"tunnel_id": t.ID})
+		}
+		a.store.AddEvent(model.Event{Kind: "tunnel", Level: "info", Subject: t.ID,
+			Message: fmt.Sprintf("tunnel %s auto-restarted (every %d minutes)", t.Name, mins)})
+		a.hub.Bump()
+	}
+}
+
+// restartTimes returns the last and next scheduled auto-restart for a tunnel.
+func (a *App) restartTimes(t model.Tunnel) (last, next time.Time) {
+	mins := t.Options.RestartEveryMinutes
+	if mins <= 0 {
+		return time.Time{}, time.Time{}
+	}
+	a.restartMu.Lock()
+	defer a.restartMu.Unlock()
+	if a.restartLast != nil {
+		if v, ok := a.restartLast[t.ID]; ok {
+			last = v
+		}
+	}
+	if last.IsZero() {
+		last = t.CreatedAt
+	}
+	return last, last.Add(time.Duration(mins) * time.Minute)
+}
+
+// enforceQuotas turns a tunnel off when its quota-period traffic passes the
+// configured quota and warns once at the configured percentage.
 func (a *App) enforceQuotas() {
 	tunnels, err := a.store.ListTunnels()
 	if err != nil {
 		return
 	}
-	month := time.Now().Format("2006-01")
 	for _, t := range tunnels {
 		o := t.Options.Effective()
 		if o.QuotaGB <= 0 || !t.Enabled {
 			continue
 		}
-		tx, rx := a.store.UsageMonth(t.ID)
-		used := tx + rx
+		tx, rx := a.store.UsagePeriod(t.ID, o.QuotaRenewalDayEff())
+		var used int64
+		switch o.QuotaDirectionEff() {
+		case "upload":
+			used = tx
+		case "download":
+			used = rx
+		default:
+			used = tx + rx
+		}
 		quota := int64(o.QuotaGB * 1e9)
 		if quota <= 0 {
 			continue
 		}
 		pct := used * 100 / quota
-		warnKey := "quota_warn_" + t.ID + "_" + month
+		day := o.QuotaRenewalDayEff()
+		warnKey := fmt.Sprintf("quota_warn_%s_%d_%s", t.ID, day, time.Now().Format("2006-01"))
 		switch {
 		case used >= quota:
 			if err := a.store.SetTunnelEnabled(t.ID, false); err != nil {
 				continue
 			}
+			// The tunnel's desired state changed: wake the agents' long
+			// poll at once (heartbeats alone no longer bump the revision).
+			a.hub.Bump()
 			a.store.AddEvent(model.Event{Kind: "tunnel", Level: "error", Subject: t.ID,
 				Message: fmt.Sprintf("%s reached its monthly quota (%.1f GB) and was turned off", t.Name, o.QuotaGB)})
 			a.hub.Publish("event", map[string]any{"kind": "tunnel", "level": "error",
 				"message": t.Name + " به سقف مصرف ماهانه رسید و خاموش شد"})
 			a.notifyTelegram(fmt.Sprintf("⛔️ تونل «%s» به سقف مصرف ماهانه (%.1f گیگابایت) رسید و خاموش شد", t.Name, o.QuotaGB))
-		case pct >= 80:
+		case pct >= int64(a.quotaWarnPct()):
 			if a.store.Setting(warnKey) == "1" {
 				continue
 			}
@@ -368,8 +488,26 @@ func clientIP(r *http.Request, trustProxy bool) string {
 	return host
 }
 
+// tlsActive reports whether this panel is actually serving TLS right now:
+// flag files, a settings (own) certificate already loaded by tlsSetup, or
+// ACME. The old check looked only at the -tls-cert flag, so a panel on ACME
+// or an own certificate served Secure cookies as if it were plain HTTP.
+// It deliberately does NOT look at the panel_tls_cert setting itself: the
+// setting only takes effect on the next restart (when tlsSetup loads it),
+// and reading it here would flip the session cookie name the moment the
+// operator pastes a certificate, logging them out mid-session.
+func (a *App) tlsActive() bool {
+	if a.cfg.TLSCert != "" && a.cfg.TLSKey != "" {
+		return true
+	}
+	if a.certWatch != nil || a.acme != nil {
+		return true
+	}
+	return false
+}
+
 func (a *App) secureCookie() bool {
-	return a.cfg.TLSCert != "" && a.cfg.TLSKey != ""
+	return a.tlsActive()
 }
 
 func (a *App) cookieName() string {
@@ -385,7 +523,7 @@ func (a *App) setSessionCookie(w http.ResponseWriter, token string, maxAge int) 
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		Secure:   a.secureCookie(),
 		MaxAge:   maxAge,
 	})
@@ -456,11 +594,13 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/servers/{id}/reconnect", a.requireAuth(a.handleReconnect))
 	mux.HandleFunc("POST /api/servers/{id}/reverse", a.requireAuth(a.handleSetReverse))
 	mux.HandleFunc("POST /api/servers/{id}/rotate", a.requireAuth(a.handleRotateSecret))
+	mux.HandleFunc("GET /api/servers/{id}/logs", a.requireAuth(a.handleServerLogs))
 	mux.HandleFunc("GET /api/update/check", a.requireAuth(a.handleUpdateCheck))
 	mux.HandleFunc("POST /api/update/apply", a.requireAuth(a.handleUpdateApply))
 
 	mux.HandleFunc("GET /api/tunnels", a.requireAuth(a.handleTunnels))
 	mux.HandleFunc("POST /api/tunnels", a.requireAuth(a.handleCreateTunnel))
+	mux.HandleFunc("POST /api/tunnels/order", a.requireAuth(a.handleTunnelsOrder))
 	mux.HandleFunc("POST /api/tunnels/preflight", a.requireAuth(a.handlePreflight))
 	mux.HandleFunc("PUT /api/tunnels/{id}", a.requireAuth(a.handleUpdateTunnel))
 	mux.HandleFunc("DELETE /api/tunnels/{id}", a.requireAuth(a.handleDeleteTunnel))
@@ -481,6 +621,7 @@ func (a *App) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/commands/{id}", a.requireAuth(a.handleCommandResult))
 
 	mux.HandleFunc("GET /api/usage", a.requireAuth(a.handleUsage))
+	mux.HandleFunc("DELETE /api/usage", a.requireAuth(a.handleResetUsage))
 
 	mux.HandleFunc("GET /api/settings", a.requireAuth(a.handleGetSettings))
 	mux.HandleFunc("PUT /api/settings", a.requireAuth(a.handlePutSettings))
@@ -668,14 +809,23 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 type tunnelView struct {
 	model.Tunnel
-	Status   model.TunnelStatus            `json:"status"`
-	Sides    map[string]model.TunnelStatus `json:"sides"`
-	Health   TunnelHealth                  `json:"health"`
-	TodayTx  int64                         `json:"today_tx"`
-	TodayRx  int64                         `json:"today_rx"`
-	MonthTx  int64                         `json:"month_tx"`
-	MonthRx  int64                         `json:"month_rx"`
-	Problems []string                      `json:"problems,omitempty"`
+	Status  model.TunnelStatus            `json:"status"`
+	Sides   map[string]model.TunnelStatus `json:"sides"`
+	Health  TunnelHealth                  `json:"health"`
+	TodayTx int64                         `json:"today_tx"`
+	TodayRx int64                         `json:"today_rx"`
+	MonthTx int64                         `json:"month_tx"`
+	MonthRx int64                         `json:"month_rx"`
+	// QuotaBytes is the quota-period cap in bytes (0 = no quota);
+	// UsedBytes is the period usage counted toward it, QuotaPct its share.
+	QuotaBytes int64 `json:"quota_bytes"`
+	UsedBytes  int64 `json:"used_bytes"`
+	QuotaPct   int64 `json:"quota_pct"`
+	// LastRestart / NextRestart are the scheduled auto-restart times
+	// (zero when no restart interval is set).
+	LastRestart time.Time `json:"last_restart,omitempty"`
+	NextRestart time.Time `json:"next_restart,omitempty"`
+	Problems    []string  `json:"problems,omitempty"`
 }
 
 type networkView struct {
@@ -711,6 +861,18 @@ func (a *App) buildState() stateResponse {
 	for _, s := range servers {
 		srvByID[s.ID] = s
 	}
+	// Attach the agent process memory from the last report (not stored).
+	for id, rep := range reports {
+		if s, ok := srvByID[id]; ok {
+			s.AgentRSSMB = rep.AgentRSSMB
+			srvByID[id] = s
+		}
+	}
+	for i := range servers {
+		if s, ok := srvByID[servers[i].ID]; ok {
+			servers[i] = s
+		}
+	}
 
 	var out []tunnelView
 	var todayTx, todayRx int64
@@ -732,9 +894,25 @@ func (a *App) buildState() stateResponse {
 			v.TodayTx, v.TodayRx = daily[len(daily)-1].Tx, daily[len(daily)-1].Rx
 		}
 		v.MonthTx, v.MonthRx = a.store.UsageMonth(t.ID)
+		if o := t.Options.Effective(); o.QuotaGB > 0 {
+			v.QuotaBytes = int64(o.QuotaGB * 1e9)
+			periodTx, periodRx := a.store.UsagePeriod(t.ID, o.QuotaRenewalDayEff())
+			switch o.QuotaDirectionEff() {
+			case "upload":
+				v.UsedBytes = periodTx
+			case "download":
+				v.UsedBytes = periodRx
+			default:
+				v.UsedBytes = periodTx + periodRx
+			}
+			if v.QuotaBytes > 0 {
+				v.QuotaPct = v.UsedBytes * 100 / v.QuotaBytes
+			}
+		}
+		v.LastRestart, v.NextRestart = a.restartTimes(t)
 		todayTx += v.TodayTx
 		todayRx += v.TodayRx
-		v.Health = computeTunnelHealth(t, srvByID, v.Sides)
+		v.Health = a.computeTunnelHealth(t, srvByID, v.Sides)
 		out = append(out, v)
 	}
 	series, _ := a.store.UsageSeries("", 24)
