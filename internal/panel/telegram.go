@@ -27,6 +27,10 @@ type TelegramModule struct {
 	state string // disabled | running | error
 	err   string
 	chat  int64
+	// allowed, when non-empty, is the optional allow-list for pairing
+	// (telegram_admin_ids): only these chat IDs may claim a pairing code.
+	// When empty, any chat holding a code may pair (the old behaviour).
+	allowed map[int64]bool
 }
 
 // NewTelegramModule builds the module; call RegisterModule with it.
@@ -84,6 +88,19 @@ func (m *TelegramModule) Reload(ctx context.Context, a *App) error {
 		m.chat = chat[0]
 		m.mu.Unlock()
 	}
+	// Optional pairing allow-list (telegram_admin_ids). Empty = anyone with
+	// a code may pair, as before.
+	allowed := map[int64]bool{}
+	for _, id := range telegram.ParseChatIDs(a.store.Setting("telegram_admin_ids")) {
+		allowed[id] = true
+	}
+	m.mu.Lock()
+	if len(allowed) > 0 {
+		m.allowed = allowed
+	} else {
+		m.allowed = nil
+	}
+	m.mu.Unlock()
 	bot.SetAuthorized(chats...)
 
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -142,10 +159,15 @@ func (m *TelegramModule) PairCode() (string, time.Duration) {
 	return code, pairTTL
 }
 
-// Claim consumes a pairing code for one chat.
+// Claim consumes a pairing code for one chat. When the optional
+// telegram_admin_ids allow-list is set, chats outside it are rejected.
 func (m *TelegramModule) Claim(code string, chatID int64) error {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	m.mu.Lock()
+	if len(m.allowed) > 0 && !m.allowed[chatID] {
+		m.mu.Unlock()
+		return errors.New("this chat is not on the pairing allow-list")
+	}
 	exp, ok := m.pairs[code]
 	if ok {
 		delete(m.pairs, code)
@@ -277,6 +299,9 @@ func (b *telegramBackend) SpeedTest(ctx context.Context, name string) (string, e
 	if err != nil {
 		return "", err
 	}
+	// A queued command is a config change for the agent: wake its long
+	// poll at once (heartbeats alone no longer bump the revision).
+	b.a.hub.Bump()
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		c, err := b.a.store.CommandResult(id)
