@@ -653,6 +653,11 @@
     const info = S.state.info || {};
     const ver = document.getElementById("ver");
     if (ver) ver.textContent = "v" + (info.version || "?");
+    // Don't rebuild the view while the user is typing in a form field:
+    // a live state push would destroy the input, close the mobile keyboard
+    // and erase what was typed. The next push after blur repaints.
+    const ae = document.activeElement;
+    if (ae && main.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
     if (S.view === "dashboard") viewDashboard(main);
     else if (S.view === "servers") viewServers(main);
     else if (S.view === "tunnels") viewTunnels(main);
