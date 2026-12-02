@@ -240,7 +240,11 @@ On the panel host, `ghost7x` opens a numbered colour menu with the same eight
 sections as the panel — Servers, Tunnels, Speed test, Logs, Smart routing,
 Health, Settings, Exit — with a green/amber/red status dot next to each
 section. The Health screen prints the same table and "problems and causes" as
-the panel health page.
+the panel health page. Since 0.3.4 the menu also manages the panel: add/edit/
+delete servers and tunnels (with preflight before creating a tunnel),
+edit settings, change the admin password, pair and test the Telegram bot,
+export/import backups, install updates, and restart the panel. Passwords and
+secrets are read without echo and never printed.
 
 ```bash
 sudo ghost7x menu     # open the menu
