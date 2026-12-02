@@ -59,6 +59,9 @@ type App struct {
 	modules   map[string]Module
 
 	usageLast map[string]usagePair
+
+	// menuToken authorises the on-server terminal menu from loopback.
+	menuToken string
 }
 
 // Module is a panel module (for example the Telegram bot). A module failing
@@ -100,6 +103,7 @@ func New(cfg Config, logger *log.Logger) (*App, error) {
 		started: time.Now(),
 		modules: map[string]Module{},
 	}
+	a.loadLocalAdmin()
 	return a, nil
 }
 
@@ -401,9 +405,14 @@ func (a *App) currentSession(r *http.Request) *Session {
 	return sess
 }
 
-// requireAuth wraps a handler with the session and CSRF checks.
+// requireAuth wraps a handler with the session and CSRF checks. The terminal
+// menu authenticates with the local token instead of a session.
 func (a *App) requireAuth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if a.localAdmin(r) {
+			h(w, r)
+			return
+		}
 		sess := a.currentSession(r)
 		if sess == nil {
 			writeErr(w, http.StatusUnauthorized, "login required")
