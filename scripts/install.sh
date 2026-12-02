@@ -163,10 +163,12 @@ build_from_source() {
 		CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$out/panel" ./cmd/panel
 		CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$out/agent" ./cmd/agent
 		CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$out/ghostctl" ./cmd/ghostctl
+		CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$out/ghost7x" ./cmd/ghost7x
 	)
 	install -m 0755 "$out/panel" "$BIN_DIR/ghost7x-panel"
 	install -m 0755 "$out/agent" "$BIN_DIR/ghost7x-agent"
 	install -m 0755 "$out/ghostctl" "$BIN_DIR/ghostctl"
+	install -m 0755 "$out/ghost7x" "$BIN_DIR/ghost7x"
 	rm -rf "$out"
 }
 
@@ -178,6 +180,9 @@ install_prebuilt() {
 	install -m 0755 "$d/agent" "$BIN_DIR/ghost7x-agent"
 	if [[ -f "$d/ghostctl" ]]; then
 		install -m 0755 "$d/ghostctl" "$BIN_DIR/ghostctl"
+	fi
+	if [[ -f "$d/ghost7x" ]]; then
+		install -m 0755 "$d/ghost7x" "$BIN_DIR/ghost7x"
 	fi
 }
 
@@ -201,26 +206,6 @@ ensure_source() {
 	[[ -f "$SRC_DIR/go.mod" ]] || die "سورس دانلودشده معتبر نیست"
 }
 
-# install_launcher puts the one-word `ghost7x` command on PATH: with no
-# arguments it starts the panel on :8443 (or prints its address when the
-# service is already running); arguments are passed to the panel binary.
-install_launcher() {
-	cat >"$BIN_DIR/ghost7x" <<EOF
-#!/bin/sh
-# ghost7x — run the Ghost7X panel with one word.
-if [ \$# -eq 0 ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active -q ghost7x-panel 2>/dev/null; then
-	ip=\$(hostname -I 2>/dev/null | cut -d' ' -f1)
-	echo "Ghost7X panel is already running: http://\${ip:-SERVER_IP}:8443"
-	exit 0
-fi
-if [ \$# -eq 0 ]; then
-	exec $BIN_DIR/ghost7x-panel -listen 0.0.0.0:8443 -data-dir /var/lib/ghost7x
-fi
-exec $BIN_DIR/ghost7x-panel "\$@"
-EOF
-	chmod 0755 "$BIN_DIR/ghost7x"
-}
-
 install_binaries() {
 	mkdir -p "$BIN_DIR"
 	ensure_source
@@ -230,7 +215,6 @@ install_binaries() {
 		warn "ساخت از سورس ناموفق بود؛ باینری آماده نصب می‌شود"
 		install_prebuilt
 	fi
-	install_launcher
 	systemd_unit_check
 	log "باینری‌ها در $BIN_DIR نصب شدند"
 }
@@ -305,6 +289,7 @@ install_panel() {
 	echo "پنل نصب شد."
 	echo "اجرا با یک کلمه: ghost7x"
 	echo "آدرس:  ${scheme}://${ip:-SERVER_IP}:8443"
+	echo "منوی ترمینال:  sudo ghost7x menu   (یا فقط ghost7x وقتی پنل در حال اجراست)"
 	echo "بار اول گذرواژه‌ی مدیر را در همان صفحه تعیین کنید."
 	echo "HTTPS: در تنظیمات دامنه را ثبت کنید (ACME) یا -tls-cert و -tls-key را به ExecStart اضافه کنید."
 	echo "داده‌ها: $DATA_DIR"
@@ -386,7 +371,7 @@ uninstall_all() {
 	if [[ $NO_SYSTEMD != 1 ]] && has systemctl; then
 		systemctl daemon-reload
 	fi
-	rm -f "$BIN_DIR/ghost7x" "$BIN_DIR/ghost7x-panel" "$BIN_DIR/ghost7x-agent" "$BIN_DIR/ghostctl"
+	rm -f "$BIN_DIR/ghost7x-panel" "$BIN_DIR/ghost7x-agent" "$BIN_DIR/ghostctl" "$BIN_DIR/ghost7x"
 	echo "سرویس‌ها و باینری‌ها حذف شدند. داده‌ها در $DATA_DIR و $CONF_DIR دست‌نخورده مانده‌اند."
 }
 
