@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -449,6 +450,15 @@ func (a *App) handleDeleteNetwork(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "network not found")
 		return
 	}
+	// A link an agent is reached through must not be deleted out from
+	// under it: refuse with a clear error naming the server.
+	if srvName, inUse := a.store.NetworkInUseByServer(*n); inUse {
+		writeJSON(w, 409, map[string]any{
+			"error":  "network is in use",
+			"detail": "server " + srvName + " is reached through this link; move the server to another address first",
+		})
+		return
+	}
 	if err := a.store.DeleteNetwork(n.ID); err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -462,10 +472,11 @@ func (a *App) handleDeleteNetwork(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleLinktest(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ServerID string `json:"server_id"`
-		Host     string `json:"host"`
-		Port     int    `json:"port"`
-		Count    int    `json:"count"`
+		ServerID  string `json:"server_id"`
+		Host      string `json:"host"`
+		Port      int    `json:"port"`
+		Count     int    `json:"count"`
+		Transport string `json:"transport"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -484,19 +495,30 @@ func (a *App) handleLinktest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "host is required")
 		return
 	}
+	if req.Transport != "" && !model.Transport(req.Transport).IsImplemented() {
+		writeErr(w, 400, "unknown transport: "+req.Transport)
+		return
+	}
 	if req.Count <= 0 {
 		req.Count = 10
 	}
 	if req.Count > 30 {
 		req.Count = 30
 	}
+	// The measurement itself stays a TCP/ICMP path probe (see linktest.Run):
+	// no carrier is established for the requested transport. The transport
+	// is recorded on the command so the UI can label one run per transport
+	// and compare each run's recommendation with the transport asked for.
 	id, err := a.store.EnqueueCommand(srv.ID, "linktest", map[string]any{
-		"host": req.Host, "port": req.Port, "count": req.Count,
+		"host": req.Host, "port": req.Port, "count": req.Count, "transport": req.Transport,
 	})
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// A queued command is a config change for the agent: wake its long
+	// poll at once (heartbeats alone no longer bump the revision).
+	a.hub.Bump()
 	writeJSON(w, 202, map[string]any{"command": id})
 }
 
@@ -571,6 +593,24 @@ func (a *App) assignCarrierPort(t *model.Tunnel) {
 	t.CarrierPort = 20000
 }
 
+// applyTunnelDefaults fills operator-level defaults into a tunnel draft:
+// the WSS decoy host for wss transports and the global MSS clamp.
+func (a *App) applyTunnelDefaults(t *model.Tunnel) {
+	if (t.Transport == model.TransportWSS || t.Transport == model.TransportWSSMux) &&
+		strings.TrimSpace(t.Options.WSHost) == "" {
+		if decoy := strings.TrimSpace(a.store.Setting("wss_decoy_host")); decoy != "" {
+			t.Options.WSHost = decoy
+		}
+	}
+	if gm := a.globalMSS(); gm > 0 {
+		if t.Options.MSS == 0 {
+			t.Options.MSS = gm
+		} else if t.Options.MSS > gm {
+			t.Options.MSS = gm
+		}
+	}
+}
+
 func (a *App) handleCreateTunnel(w http.ResponseWriter, r *http.Request) {
 	var t model.Tunnel
 	if err := readJSON(r, &t); err != nil {
@@ -598,6 +638,13 @@ func (a *App) handleCreateTunnel(w http.ResponseWriter, r *http.Request) {
 		t.Transport = model.TransportTCPMux
 	}
 	t.Fallbacks = a.fallbackChain(t.Transport, t.Fallbacks)
+	a.applyTunnelDefaults(&t)
+	expanded, err := model.ExpandForwards(t.Forwards)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	t.Forwards = expanded
 	problems := t.Validate()
 	problems = append(problems, a.tunnelConflicts(t)...)
 	if len(problems) > 0 {
@@ -649,9 +696,45 @@ func (a *App) handleUpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "tunnel not found")
 		return
 	}
-	var t model.Tunnel
-	if err := readJSON(r, &t); err != nil {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		writeErr(w, 400, "bad request body: "+err.Error())
+		return
+	}
+	// Rename-only: a PUT that changes just the name restarts nothing.
+	// The agents get the new name on their next sync and, because the name
+	// is excluded from the agent's config fingerprint, keep the carrier up.
+	if len(keys) == 1 {
+		if nameRaw, ok := keys["name"]; ok {
+			var name string
+			if err := json.Unmarshal(nameRaw, &name); err != nil {
+				writeErr(w, 400, "name must be a string")
+				return
+			}
+			name = strings.TrimSpace(name)
+			if name == "" {
+				writeErr(w, 400, "name is required")
+				return
+			}
+			if err := a.store.RenameTunnel(old.ID, name); err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
+			a.store.AddEvent(model.Event{Kind: "tunnel", Level: "info", Subject: old.ID, Message: "tunnel renamed to " + name})
+			a.hub.Bump()
+			updated, _ := a.store.GetTunnel(old.ID)
+			writeJSON(w, 200, updated)
+			return
+		}
+	}
+	var t model.Tunnel
+	if err := json.Unmarshal(raw, &t); err != nil {
+		writeErr(w, 400, "bad request body: "+err.Error())
 		return
 	}
 	t.ID = old.ID
@@ -662,6 +745,33 @@ func (a *App) handleUpdateTunnel(w http.ResponseWriter, r *http.Request) {
 	if t.EntryListen == "" {
 		t.EntryListen = old.EntryListen
 	}
+	if t.Order == 0 {
+		t.Order = old.Order
+	}
+	// Moving a tunnel to other servers: both must exist and differ.
+	// A move restarts the tunnel on its new sides.
+	moved := t.Entry != old.Entry || t.Exit != old.Exit
+	if moved {
+		if _, err := a.store.GetServer(t.Entry); err != nil {
+			writeErr(w, 400, "entry server not found")
+			return
+		}
+		if _, err := a.store.GetServer(t.Exit); err != nil {
+			writeErr(w, 400, "exit server not found")
+			return
+		}
+		if t.Entry == t.Exit {
+			writeErr(w, 400, "a tunnel needs two different servers")
+			return
+		}
+	}
+	a.applyTunnelDefaults(&t)
+	expanded, err := model.ExpandForwards(t.Forwards)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	t.Forwards = expanded
 	problems := t.Validate()
 	problems = append(problems, a.tunnelConflicts(t)...)
 	if len(problems) > 0 {
@@ -672,9 +782,36 @@ func (a *App) handleUpdateTunnel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	a.store.AddEvent(model.Event{Kind: "tunnel", Level: "info", Subject: t.ID, Message: "tunnel " + t.Name + " updated"})
+	if moved {
+		for _, srv := range []string{t.Entry, t.Exit} {
+			_, _ = a.store.EnqueueCommand(srv, "restart_tunnel", map[string]string{"tunnel_id": t.ID})
+		}
+		a.store.AddEvent(model.Event{Kind: "tunnel", Level: "warn", Subject: t.ID, Message: "tunnel " + t.Name + " moved to new servers and restarted"})
+	} else {
+		a.store.AddEvent(model.Event{Kind: "tunnel", Level: "info", Subject: t.ID, Message: "tunnel " + t.Name + " updated"})
+	}
 	a.hub.Bump()
 	writeJSON(w, 200, t)
+}
+
+// handleTunnelsOrder applies a full manual ordering: {"ids":[...]} must list
+// every tunnel exactly once. GET /api/tunnels already returns ord order.
+func (a *App) handleTunnelsOrder(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if err := a.store.ReorderTunnels(body.IDs); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	a.store.AddEvent(model.Event{Kind: "tunnel", Level: "info", Message: "tunnel order changed"})
+	a.hub.Bump()
+	st := a.buildState()
+	writeJSON(w, 200, st.Tunnels)
 }
 
 func (a *App) handleDeleteTunnel(w http.ResponseWriter, r *http.Request) {
@@ -778,6 +915,9 @@ func (a *App) handleSpeedtest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// A queued command is a config change for the agent: wake its long
+	// poll at once (heartbeats alone no longer bump the revision).
+	a.hub.Bump()
 	a.store.AddEvent(model.Event{Kind: "tunnel", Level: "info", Subject: t.ID,
 		Message: fmt.Sprintf("speed test started (%d streams, %ds)", req.Streams, req.Seconds)})
 	writeJSON(w, 202, map[string]any{"command": id})
@@ -786,6 +926,42 @@ func (a *App) handleSpeedtest(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleTunnelLogs(w http.ResponseWriter, r *http.Request) {
 	id := idFrom(r)
 	lines := a.hub.TunnelLogs(id)
+	writeJSON(w, 200, lines)
+}
+
+// handleServerLogs returns the panel-side log lines for one server: panel
+// events about it plus the agent-reported tunnel log lines of its tunnels.
+// Agents do not report server-level log lines yet, so there is no agent
+// system log here — only what the panel itself recorded. Nothing is faked.
+func (a *App) handleServerLogs(w http.ResponseWriter, r *http.Request) {
+	id := idFrom(r)
+	srv, err := a.store.GetServer(id)
+	if err != nil {
+		writeErr(w, 404, "server not found")
+		return
+	}
+	events, _ := a.store.ListEvents(300, "", id)
+	var lines []LogLine
+	for _, ev := range events {
+		lines = append(lines, LogLine{At: ev.At, Level: ev.Level, Source: "panel", Message: ev.Message})
+	}
+	tunnels, _ := a.store.ListTunnels()
+	for _, t := range tunnels {
+		if t.Entry != id && t.Exit != id {
+			continue
+		}
+		for _, l := range a.hub.TunnelLogs(t.ID) {
+			lines = append(lines, LogLine{At: l.At, Level: l.Level, Source: "tunnel " + t.Name, Message: l.Message})
+		}
+	}
+	sort.Slice(lines, func(i, j int) bool { return lines[i].At.Before(lines[j].At) })
+	if len(lines) > 300 {
+		lines = lines[len(lines)-300:]
+	}
+	if lines == nil {
+		lines = []LogLine{}
+	}
+	_ = srv
 	writeJSON(w, 200, lines)
 }
 
@@ -800,6 +976,9 @@ func (a *App) handlePreflight(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &t); err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	if expanded, err := model.ExpandForwards(t.Forwards); err == nil {
+		t.Forwards = expanded
 	}
 	checks := []Check{}
 	problems := t.Validate()
@@ -884,14 +1063,25 @@ func (a *App) handleDiagnose(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var cmds []string
-	for _, srv := range targets {
-		id, err := a.store.EnqueueCommand(srv, "diagnose", map[string]string{"tunnel_id": body.TunnelID})
+	var offline []string
+	for _, srvID := range targets {
+		srv, err := a.store.GetServer(srvID)
+		if err != nil {
+			continue
+		}
+		if !srv.Online {
+			// An offline agent never answers: say so now instead of
+			// leaving a command pending forever.
+			offline = append(offline, srv.Name)
+			continue
+		}
+		id, err := a.store.EnqueueCommand(srvID, "diagnose", map[string]string{"tunnel_id": body.TunnelID})
 		if err == nil {
 			cmds = append(cmds, id)
 		}
 	}
 	a.hub.Bump()
-	writeJSON(w, 202, map[string]any{"commands": cmds})
+	writeJSON(w, 202, map[string]any{"commands": cmds, "offline": offline})
 }
 
 func (a *App) handleCommandResult(w http.ResponseWriter, r *http.Request) {
@@ -900,7 +1090,45 @@ func (a *App) handleCommandResult(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "command not found")
 		return
 	}
-	writeJSON(w, 200, c)
+	resp := map[string]any{
+		"id": c.ID, "server_id": c.ServerID, "kind": c.Kind, "payload": c.Payload,
+		"created_at": c.CreatedAt, "done": c.Done, "result": c.Result,
+	}
+	if c.Kind == "diagnose" && c.Done {
+		cause, fix := diagnoseSummary(c.Result)
+		resp["diagnosis"] = map[string]string{"cause": cause, "fix": fix}
+	}
+	writeJSON(w, 200, resp)
+}
+
+// diagnoseSummary reads an agent diagnose report (plain text) and pulls out
+// a cause and a suggested fix in plain English for the UI to render. When
+// the report shows no problem it says so.
+func diagnoseSummary(result string) (cause, fix string) {
+	lower := strings.ToLower(result)
+	switch {
+	case strings.Contains(lower, "no live backend"):
+		return "the exit has no live backend for a forwarded port",
+			"check that the backend service is running on the exit server and that the backend host:port in the tunnel is right"
+	case strings.Contains(lower, "not listening"):
+		return "a forwarded port is not listening on the entry",
+			"check that the entry agent is running and that no other service already uses the port"
+	case strings.Contains(lower, "probe: failing"):
+		return "the carrier is up but the end-to-end probe through the tunnel fails",
+			"check the path between the two servers and the backend on the exit; try another transport in the tunnel settings"
+	case strings.Contains(lower, "last carrier error"):
+		return "the carrier keeps failing to establish",
+			"check that the carrier port is reachable between the servers and that the peer agent is online; try a fallback transport"
+	case strings.Contains(lower, "carrier established"), strings.Contains(lower, "listening"):
+		return "no problem found: the carrier is established and the ports are listening",
+			"no action needed"
+	case strings.TrimSpace(result) == "":
+		return "the agent returned no diagnose output",
+			"run the diagnose again; if it stays empty, check that the agent is online"
+	default:
+		return "the diagnose output needs a human look",
+			"read the full output below and check the tunnel's health checks"
+	}
 }
 
 // ---- usage --------------------------------------------------------------
@@ -911,7 +1139,55 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
 	series, _ := a.store.UsageSeries(tunnelID, hours)
 	daily, _ := a.store.UsageDaily(tunnelID, days)
-	writeJSON(w, 200, map[string]any{"series": series, "daily": daily})
+	totalTx, totalRx := a.store.UsageTotal(tunnelID)
+	resp := map[string]any{"series": series, "daily": daily, "total_tx": totalTx, "total_rx": totalRx}
+	if tunnelID != "" {
+		if t, err := a.store.GetTunnel(tunnelID); err == nil {
+			o := t.Options.Effective()
+			monthTx, monthRx := a.store.UsagePeriod(tunnelID, o.QuotaRenewalDayEff())
+			resp["month_tx"] = monthTx
+			resp["month_rx"] = monthRx
+			resp["quota_gb"] = o.QuotaGB
+			resp["quota_direction"] = o.QuotaDirectionEff()
+			resp["quota_renewal_day"] = o.QuotaRenewalDayEff()
+			if o.QuotaGB > 0 {
+				quotaBytes := int64(o.QuotaGB * 1e9)
+				var used int64
+				switch o.QuotaDirectionEff() {
+				case "upload":
+					used = monthTx
+				case "download":
+					used = monthRx
+				default:
+					used = monthTx + monthRx
+				}
+				resp["quota_bytes"] = quotaBytes
+				resp["used_bytes"] = used
+				resp["quota_pct"] = used * 100 / quotaBytes
+				resp["quota_warn_pct"] = a.quotaWarnPct()
+			}
+		}
+	}
+	writeJSON(w, 200, resp)
+}
+
+// handleResetUsage deletes usage rows only — never tunnels or servers.
+// DELETE /api/usage?tunnel=ID resets one tunnel; without ?tunnel it resets all.
+func (a *App) handleResetUsage(w http.ResponseWriter, r *http.Request) {
+	tunnelID := r.URL.Query().Get("tunnel")
+	if tunnelID != "" {
+		if _, err := a.store.GetTunnel(tunnelID); err != nil {
+			writeErr(w, 404, "tunnel not found")
+			return
+		}
+	}
+	if err := a.store.ResetUsage(tunnelID); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	a.store.AddEvent(model.Event{Kind: "panel", Level: "warn", Subject: tunnelID, Message: "usage reset"})
+	a.hub.Bump()
+	writeJSON(w, 200, map[string]any{"ok": true, "tunnel": tunnelID})
 }
 
 // ---- settings -----------------------------------------------------------
@@ -919,23 +1195,113 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 // editableSettings is the allow-list of settings the UI may change.
 var editableSettings = []string{
 	"language", "panel_url", "panel_name", "alerts_enabled", "alert_down", "alert_up",
-	"telegram_token", "telegram_chat", "telegram_admins", "telegram_proxy", "telegram_api_base",
+	"alert_down_after_sec", "alert_high_loss_pct", "quota_warn_pct",
+	"telegram_token", "telegram_chat", "telegram_admins", "telegram_admin_ids", "telegram_proxy", "telegram_api_base",
 	"backup_schedule", "retention_days", "update_channel", "speedtest_enabled",
 	"update_manifest_url", "update_pubkey", "update_restart_tunnels",
 	"panel_domain", "panel_email", "panel_acme",
+	"panel_listen", "wss_decoy_host", "global_mss",
+	"panel_tls_cert", "panel_tls_key",
+}
+
+// settingDefaults fills in a sane value when the operator never set a key.
+var settingDefaults = map[string]string{
+	"alert_down_after_sec": "60",
+	"alert_high_loss_pct":  "20",
+	"quota_warn_pct":       "80",
+	"retention_days":       "30",
+}
+
+// settingOrDefault returns a setting or its default when unset.
+func (a *App) settingOrDefault(k string) string {
+	if v := a.store.Setting(k); v != "" {
+		return v
+	}
+	return settingDefaults[k]
+}
+
+func atoiDefault(s string, def int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
+		return n
+	}
+	return def
+}
+
+func (a *App) alertDownAfter() time.Duration {
+	return time.Duration(atoiDefault(a.settingOrDefault("alert_down_after_sec"), 60)) * time.Second
+}
+
+func (a *App) quotaWarnPct() int {
+	if n := atoiDefault(a.settingOrDefault("quota_warn_pct"), 80); n >= 1 && n <= 99 {
+		return n
+	}
+	return 80
+}
+
+func (a *App) highLossPct() float64 {
+	if n, err := strconv.ParseFloat(strings.TrimSpace(a.settingOrDefault("alert_high_loss_pct")), 64); err == nil && n >= 1 && n <= 100 {
+		return n
+	}
+	return 20
+}
+
+func (a *App) globalMSS() int {
+	if n := atoiDefault(a.store.Setting("global_mss"), 0); n >= 576 && n <= 1500 {
+		return n
+	}
+	return 0
+}
+
+func (a *App) retentionDays() int {
+	if n := atoiDefault(a.settingOrDefault("retention_days"), 30); n >= 1 && n <= 365 {
+		return n
+	}
+	return 30
+}
+
+func (a *App) alertsEnabled() bool {
+	return a.store.Setting("alerts_enabled") != "0"
+}
+
+func (a *App) alertKindEnabled(kind string) bool {
+	if !a.alertsEnabled() {
+		return false
+	}
+	if v := a.store.Setting(kind); v == "0" || v == "false" {
+		return false
+	}
+	return true
+}
+
+// quietPeriod suppresses Telegram alerts for the first minute after the
+// panel boots, so a restart does not spam the operator with stale downs.
+func (a *App) inQuietPeriod() bool {
+	return time.Since(a.started) < time.Minute
 }
 
 func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	all := a.store.AllSettings()
 	out := map[string]string{}
 	for _, k := range editableSettings {
-		if k == "telegram_token" || k == "telegram_proxy" {
+		switch k {
+		case "telegram_token", "telegram_proxy", "panel_tls_key":
 			if v := all[k]; v != "" {
 				out[k] = "saved:" + maskSecret(v)
 			}
 			continue
+		case "panel_tls_cert":
+			if v := all[k]; v != "" {
+				out[k] = "saved:" + certFingerprint(v)
+			}
+			continue
 		}
-		out[k] = all[k]
+		if v := all[k]; v != "" {
+			out[k] = v
+		} else if d, ok := settingDefaults[k]; ok {
+			out[k] = d
+		} else {
+			out[k] = ""
+		}
 	}
 	out["version"] = a.cfg.Version
 	out["panel_url_guess"] = a.panelURL(r)
@@ -943,11 +1309,12 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// maskSecret hides a secret, showing only its last four characters.
 func maskSecret(s string) string {
-	if len(s) <= 8 {
+	if len(s) <= 4 {
 		return "****"
 	}
-	return s[:4] + "…" + s[len(s)-4:]
+	return "****" + s[len(s)-4:]
 }
 
 func (a *App) handlePutSettings(w http.ResponseWriter, r *http.Request) {
@@ -965,26 +1332,112 @@ func (a *App) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "unknown setting: "+k)
 			return
 		}
-		if (k == "telegram_token" || k == "telegram_proxy") && strings.HasPrefix(v, "saved:") {
+		if (k == "telegram_token" || k == "telegram_proxy" || k == "panel_tls_key" || k == "panel_tls_cert") && strings.HasPrefix(v, "saved:") {
 			continue // the UI sent the mask back unchanged
 		}
-		if k == "language" && v != "fa" && v != "en" {
-			writeErr(w, 400, "language must be fa or en")
+		if err := validateSetting(k, v); err != nil {
+			writeErr(w, 400, err.Error())
 			return
 		}
-		if k == "update_channel" && v != "stable" && v != "beta" {
-			writeErr(w, 400, "update channel must be stable or beta")
-			return
+	}
+	// A pasted panel certificate and key must form a valid pair before
+	// either is stored.
+	if err := a.validateOwnCertPair(body); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	for k, v := range body {
+		if (k == "telegram_token" || k == "telegram_proxy" || k == "panel_tls_key" || k == "panel_tls_cert") && strings.HasPrefix(v, "saved:") {
+			continue
 		}
 		if err := a.store.SetSetting(k, v); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
 	}
+	tlsChanged := false
+	for _, k := range []string{"panel_tls_cert", "panel_tls_key"} {
+		if v, ok := body[k]; ok && !strings.HasPrefix(v, "saved:") {
+			tlsChanged = true
+		}
+	}
+	if tlsChanged {
+		// Best effort: write the files so a restart (or SIGHUP when the
+		// watcher already runs) picks the new certificate up.
+		if err := a.writeOwnCertFiles(); err != nil {
+			a.log.Printf("own cert: %v", err)
+		} else if err := a.ReloadCertificates(); err != nil {
+			a.log.Printf("own cert reload: %v", err)
+		}
+	}
 	a.store.AddEvent(model.Event{Kind: "panel", Level: "info", Message: "settings updated"})
 	a.hub.Bump()
 	go a.reloadTelegram()
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// validateSetting checks one setting value; empty means "unset".
+func validateSetting(k, v string) error {
+	if v == "" {
+		return nil
+	}
+	switch k {
+	case "language":
+		if v != "fa" && v != "en" {
+			return fmt.Errorf("language must be fa or en")
+		}
+	case "update_channel":
+		if v != "stable" && v != "beta" {
+			return fmt.Errorf("update channel must be stable or beta")
+		}
+	case "panel_listen":
+		if _, _, err := net.SplitHostPort(v); err != nil {
+			return fmt.Errorf("panel_listen must be [host:]port, e.g. :8443")
+		}
+		_, port, _ := net.SplitHostPort(v)
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("panel_listen port must be 1..65535")
+		}
+	case "alert_down_after_sec":
+		if n, err := strconv.Atoi(v); err != nil || n < 0 || n > 3600 {
+			return fmt.Errorf("alert_down_after_sec must be 0..3600 seconds")
+		}
+	case "alert_high_loss_pct":
+		if n, err := strconv.ParseFloat(v, 64); err != nil || n < 1 || n > 100 {
+			return fmt.Errorf("alert_high_loss_pct must be 1..100")
+		}
+	case "quota_warn_pct":
+		if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 99 {
+			return fmt.Errorf("quota_warn_pct must be 1..99")
+		}
+	case "retention_days":
+		if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 365 {
+			return fmt.Errorf("retention_days must be 1..365")
+		}
+	case "global_mss":
+		if n, err := strconv.Atoi(v); err != nil || (n != 0 && (n < 576 || n > 1500)) {
+			return fmt.Errorf("global_mss must be 0 (unset) or 576..1500")
+		}
+	case "wss_decoy_host":
+		if strings.ContainsAny(v, " \t/") {
+			return fmt.Errorf("wss_decoy_host must be a bare host name")
+		}
+	case "telegram_admin_ids":
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			if _, err := strconv.ParseInt(part, 10, 64); err != nil {
+				return fmt.Errorf("telegram_admin_ids must be comma-separated chat IDs")
+			}
+		}
+	case "panel_tls_cert", "panel_tls_key":
+		if !strings.Contains(v, "-----BEGIN") {
+			return fmt.Errorf("%s must be PEM text", k)
+		}
+	}
+	return nil
 }
 
 func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
