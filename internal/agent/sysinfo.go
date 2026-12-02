@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 )
 
 // osName reports the operating system as the panel stores it.
@@ -18,17 +20,31 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 // hostFacts is one sample of the machine the agent runs on.
 type hostFacts struct {
-	cpu    float64
-	ram    float64
-	memMB  int64
-	load1  float64
-	uptime int64
+	cpu         float64
+	ram         float64
+	memMB       int64
+	memTotalMB  int64
+	diskPct     float64
+	diskTotalGB float64
+	swapPct     float64
+	swapTotalMB int64
+	load1       float64
+	uptime      int64
 }
 
 var (
 	cpuMu    sync.Mutex
 	cpuPrev  uint64
 	idlePrev uint64
+	// cpuLast is the last CPU% computed over a real window, and cpuWhen
+	// is when that window ended. The agent's sync is a long-poll that the
+	// panel ends early on every state bump, so during churn Report() can
+	// run many times per second; measuring CPU over a few-millisecond
+	// window then yields only 0% or 100% (quantisation noise) and the
+	// panel bar flickers full/empty. Recompute only once the window is
+	// at least a second long and return the cached value in between.
+	cpuLast float64
+	cpuWhen time.Time
 )
 
 // hostStats samples CPU, memory, load and uptime from /proc. On other systems
@@ -53,17 +69,31 @@ func hostStats() hostFacts {
 				}
 			}
 			cpuMu.Lock()
-			if cpuPrev != 0 && total > cpuPrev {
+			now := time.Now()
+			if cpuPrev == 0 {
+				// First sample: establish the baseline, report 0.
+				cpuPrev, idlePrev = total, idle
+				cpuWhen = now
+			} else if total > cpuPrev && now.Sub(cpuWhen) >= time.Second {
 				dt := total - cpuPrev
 				di := idle - idlePrev
-				f.cpu = 100 * (1 - float64(di)/float64(dt))
+				v := 100 * (1 - float64(di)/float64(dt))
+				if v < 0 {
+					v = 0
+				}
+				if v > 100 {
+					v = 100
+				}
+				cpuLast = v
+				cpuPrev, idlePrev = total, idle
+				cpuWhen = now
 			}
-			cpuPrev, idlePrev = total, idle
+			f.cpu = cpuLast
 			cpuMu.Unlock()
 		}
 	}
 	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
-		var totalKB, availKB int64
+		var totalKB, availKB, swapTotalKB, swapFreeKB int64
 		for _, line := range strings.Split(string(b), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) < 2 {
@@ -75,13 +105,30 @@ func hostStats() hostFacts {
 				totalKB = n
 			case "MemAvailable:":
 				availKB = n
+			case "SwapTotal:":
+				swapTotalKB = n
+			case "SwapFree:":
+				swapFreeKB = n
 			}
 		}
 		if totalKB > 0 {
 			used := totalKB - availKB
 			f.ram = 100 * float64(used) / float64(totalKB)
 			f.memMB = used / 1024
+			f.memTotalMB = totalKB / 1024
 		}
+		if swapTotalKB > 0 {
+			f.swapPct = 100 * float64(swapTotalKB-swapFreeKB) / float64(swapTotalKB)
+			f.swapTotalMB = swapTotalKB / 1024
+		}
+	}
+	// Disk usage of the root filesystem (0.3.6: the panel's Disk card).
+	var st syscall.Statfs_t
+	if err := syscall.Statfs("/", &st); err == nil && st.Blocks > 0 {
+		total := float64(st.Blocks) * float64(st.Bsize)
+		used := total - float64(st.Bfree)*float64(st.Bsize)
+		f.diskPct = 100 * used / total
+		f.diskTotalGB = total / 1e9
 	}
 	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
 		fields := strings.Fields(string(b))
