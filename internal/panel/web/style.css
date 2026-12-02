@@ -269,10 +269,32 @@ p { margin: .35rem 0; }
 .stat-card.sc-neutral { --sc: var(--grey); --sc-soft: var(--panel-2); }
 .stat-card.sc-accent { --sc: var(--accent); --sc-soft: var(--accent-soft); }
 
-.mini-bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin-top: .5rem; }
-.mini-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2fae6e, var(--ok)); transition: width .4s ease; }
-.mini-bar i.warn { background: linear-gradient(90deg, var(--warn), #fb923c); }
-.mini-bar i.err { background: var(--err); }
+/* Small stat tiles (speed-test result, benchmark): label + big number. */
+.stat { display: flex; flex-direction: column; gap: .15rem; }
+.stat .label { color: var(--muted); font-size: .82rem; font-weight: 600; }
+.stat strong { font-size: 1.45rem; font-weight: 800; }
+
+/* Top-bar health summary (B5): "2 servers online · 1 tunnel up". */
+.top-summary {
+  margin-inline-start: auto; color: var(--muted); font-size: .8rem; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* Language toggle in the top bar (D9) + auth screens (B4). */
+.lang-btn { font-size: .8rem; font-weight: 800; }
+.lang-switch { display: flex; gap: .4rem; justify-content: center; margin-top: 1rem; }
+.lang-switch button {
+  font: inherit; font-weight: 700; cursor: pointer; padding: .45rem 1rem;
+  border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel-2); color: var(--muted);
+}
+.lang-switch button.on { background: #ffffff; color: #111111; border-color: transparent; }
+/* "Options" menu button on a tunnel card (B6): a text button, not an icon. */
+.menu-btn { width: auto; padding: .4rem .7rem; font-size: .8rem; }
+/* Clickable server address (copy on tap, #6). */
+.addr-copy { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: start; }
+.addr-copy:hover { color: var(--accent); text-decoration: underline; }
+/* One-line hint under a field label (edit dialog "More options", B2). */
+.field small { display: block; font-weight: 400; color: var(--muted); font-size: .78rem; }
 
 /* ---- badges, buttons, tables ------------------------------------------- */
 
@@ -361,10 +383,6 @@ pre {
 .events .lvl { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .events .lvl.warn { color: var(--warn); }
 .events .lvl.error { color: var(--err); }
-.check { display: inline-block; margin: 0 .25rem .2rem 0; font-size: .75rem; padding: .08rem .45rem; border-radius: 999px; border: 1px solid var(--line); }
-.check.ok { color: var(--ok); border-color: rgba(52, 211, 153, .35); }
-.check.bad { color: var(--err); border-color: rgba(248, 113, 113, .35); }
-
 .spark { width: 100%; height: 64px; display: block; }
 
 /* ---- server / tunnel cards --------------------------------------------- */
@@ -429,24 +447,12 @@ pre {
 
 .row-actions { display: flex; gap: .35rem; flex-wrap: wrap; }
 .fw { display: grid; grid-template-columns: 110px 110px 1fr 40px; gap: .4rem; margin-bottom: .4rem; }
-.mono { font-size: .85rem; }
-.muted { color: var(--muted); }
-
-.quota { min-width: 120px; }
-.quota .bar { height: 6px; background: var(--line); border-radius: 999px; overflow: hidden; margin-top: 3px; max-width: 140px; }
-.quota .bar i { display: block; height: 100%; background: var(--ok); }
-.quota .bar i.over { background: var(--err); }
-
 .palette { position: fixed; inset: 0; background: rgba(3, 6, 10, .7); display: grid; place-items: start center; padding-top: 12vh; z-index: 70; }
 .palette-box { width: min(560px, 92vw); background: var(--panel-solid); border: 1px solid var(--line); border-radius: 14px; padding: .8rem; box-shadow: var(--shadow); }
 .palette-title { margin: 0 0 .5rem; }
 .palette-box input { width: 100%; padding: .6rem .7rem; margin-bottom: .5rem; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
 .palette-box button { display: block; width: 100%; text-align: start; padding: .5rem .6rem; border: 0; background: transparent; color: inherit; border-radius: 8px; cursor: pointer; }
 .palette-box button.active, .palette-box button:hover { background: var(--line); }
-
-.help-list { display: grid; grid-template-columns: auto 1fr; gap: .4rem .8rem; margin: .8rem 0; }
-.help-list dt { font-weight: 600; }
-.help-list dd { margin: 0; color: var(--muted); }
 
 .swatches { display: flex; gap: .55rem; flex-wrap: wrap; }
 .swatch {
@@ -459,15 +465,6 @@ pre {
 .seg button.active { background: var(--panel-3); color: var(--text); }
 
 [hidden] { display: none !important; }
-
-/* ---- BackPack route motif: "entry ─●→ exit", the live dot is green --- */
-.route { display: inline-flex; align-items: center; gap: 8px; font: 400 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); white-space: nowrap; }
-.route > span { color: var(--text-2); }
-.route .rt { position: relative; flex: none; width: 44px; height: 1px; background: var(--line-3); }
-.route .rt::before { content: ""; position: absolute; inset-inline-end: -1px; top: -3px; border: 3px solid transparent; border-inline-start: 5px solid var(--line-3); border-inline-end: 0; }
-.route .rt::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 7px var(--ok); transform: translate(-50%, -50%); }
-.route.down .rt::after { background: var(--err); }
-.route.degraded .rt::after { background: var(--warn); }
 
 /* ---- header appearance popover (BackPack .appear): theme seg + accent dots */
 .appear {
@@ -534,9 +531,6 @@ pre {
 .rtt-spark-svg { width: 100%; height: 64px; display: block; }
 .ic-head-right { display: flex; align-items: center; gap: .5rem; margin-inline-start: auto; flex: none; }
 .loss { font-size: .85rem; font-weight: 700; color: var(--muted); }
-.live-ind { display: inline-flex; align-items: center; gap: .35rem; color: var(--ok); font-size: .78rem; font-weight: 700; }
-.live-ind .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: livepulse 1.6s ease-in-out infinite; }
-@keyframes livepulse { 50% { opacity: .4; } }
 .quota-seg { display: grid; gap: .35rem; }
 
 /* Server card: CPU/RAM as big numbers + segmented bars + sub-lines. */
@@ -624,9 +618,27 @@ pre {
   .brand { font-size: .98rem; }
   .brand small { display: none; }
     table { font-size: .85rem; }
+  /* Forward rows: port + protocol side by side, backends full width, the
+     remove button on its own row (was 4 cramped columns). */
   .fw { grid-template-columns: 1fr 1fr; }
+  .fw .fw-back { grid-column: 1 / -1; }
+  .fw button { grid-column: 1 / -1; }
   .stat-card .value { font-size: 1.6rem; }
   .cards { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  /* One column: the 2-col strip wrapped sub-lines badly at 360px. */
+  .srv-grid { grid-template-columns: 1fr; }
+  .stats { grid-template-columns: 1fr; }
+  .fw { grid-template-columns: 1fr; }
+  .fw .fw-back { grid-column: auto; }
+  .fw button { grid-column: auto; }
+  .topbar { flex-wrap: wrap; }
+  .top-summary { display: none; }
+  .icon-btn { width: 34px; height: 34px; }
+  .bp-lat-num { min-width: 0; }
+  .bp-lat-num .num { font-size: 1.6rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
