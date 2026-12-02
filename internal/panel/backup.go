@@ -14,6 +14,13 @@ import (
 )
 
 // backupDoc is the plaintext snapshot; it is only ever written encrypted.
+//
+// Secrets are NEVER written here: no telegram token, no admin password hash,
+// no tunnel tokens, no panel TLS private key. A restored panel re-issues
+// tunnel tokens (agents re-enroll on next sync through the new token) and the
+// operator re-pairs Telegram and re-sets the panel password if needed.
+// Server token/key hashes ARE kept: they are one-way hashes, and without them
+// every agent would need re-enrolling after a restore.
 type backupDoc struct {
 	Format    string            `json:"format"`
 	Version   int               `json:"version"`
@@ -21,6 +28,35 @@ type backupDoc struct {
 	Settings  map[string]string `json:"settings"`
 	Servers   []backupServer    `json:"servers"`
 	Tunnels   []backupTunnel    `json:"tunnels"`
+	Networks  []model.Network   `json:"networks"`
+}
+
+// backupSecrets lists the settings keys that must never reach a backup file.
+var backupSecrets = map[string]bool{
+	"telegram_token": true,
+	"telegram_proxy": true, // may embed proxy credentials
+	"admin_hash":     true,
+	"panel_tls_key":  true,
+}
+
+// stripBackupSecrets removes secret settings from a snapshot copy.
+func stripBackupSecrets(all map[string]string) map[string]string {
+	out := make(map[string]string, len(all))
+	for k, v := range all {
+		if backupSecrets[k] {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+type backupTunnel struct {
+	model.Tunnel
+	// Token is intentionally NOT stored: tunnel tokens are re-issued on
+	// restore (see restore). The field stays for reading old backups,
+	// whose tokens are ignored.
+	Token string `json:"token,omitempty"`
 }
 
 // backupServer keeps the credential hashes so restored agents keep working
@@ -29,11 +65,6 @@ type backupServer struct {
 	model.Server
 	TokenHash string `json:"token_hash"`
 	KeyHash   string `json:"key_hash"`
-}
-
-type backupTunnel struct {
-	model.Tunnel
-	Token string `json:"token"`
 }
 
 // handleBackupExport writes an encrypted backup: the body must carry a
@@ -90,7 +121,7 @@ func (a *App) snapshot() (*backupDoc, error) {
 		Format:    "ghost7x-backup-v1",
 		Version:   1,
 		CreatedAt: time.Now(),
-		Settings:  a.store.AllSettings(),
+		Settings:  stripBackupSecrets(a.store.AllSettings()),
 	}
 	servers, err := a.store.ListServers()
 	if err != nil {
@@ -106,8 +137,14 @@ func (a *App) snapshot() (*backupDoc, error) {
 		return nil, err
 	}
 	for _, t := range tunnels {
-		doc.Tunnels = append(doc.Tunnels, backupTunnel{Tunnel: t, Token: t.Token})
+		t.Token = "" // never export tunnel tokens
+		doc.Tunnels = append(doc.Tunnels, backupTunnel{Tunnel: t})
 	}
+	networks, err := a.store.ListNetworks()
+	if err != nil {
+		return nil, err
+	}
+	doc.Networks = networks
 	return doc, nil
 }
 
@@ -156,7 +193,7 @@ func (a *App) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 	}
 	a.store.AddEvent(model.Event{Kind: "panel", Level: "warn", Message: "backup restored"})
 	a.hub.Bump()
-	writeJSON(w, 200, map[string]any{"ok": true, "servers": len(doc.Servers), "tunnels": len(doc.Tunnels)})
+	writeJSON(w, 200, map[string]any{"ok": true, "servers": len(doc.Servers), "tunnels": len(doc.Tunnels), "networks": len(doc.Networks), "note": "tunnel tokens were re-issued; agents pick them up on next sync"})
 }
 
 func (a *App) restore(doc *backupDoc) error {
@@ -171,9 +208,15 @@ func (a *App) restore(doc *backupDoc) error {
 	if _, err := tx.Exec(`DELETE FROM servers`); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM networks`); err != nil {
+		return err
+	}
 	for k, v := range doc.Settings {
 		if k == "admin_hash" {
 			continue // the current panel password always wins
+		}
+		if backupSecrets[k] {
+			continue // never restore a secret from a backup
 		}
 		if _, err := tx.Exec(`INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v); err != nil {
 			return err
@@ -188,11 +231,25 @@ func (a *App) restore(doc *backupDoc) error {
 		}
 	}
 	for i, t := range doc.Tunnels {
+		// Tunnel tokens are never in a backup: re-issue a fresh one. The
+		// agents pick the new token up on their next sync.
+		t.Token = ""
+		if t.Token == "" {
+			t.Token = base64.RawURLEncoding.EncodeToString(randomBytes(24))
+		}
 		fb, fw, op := tunnelValues(t.Tunnel)
 		if _, err := tx.Exec(`INSERT INTO tunnels(id,name,ord,entry,exit,transport,fallbacks,direction,entry_listen,carrier_port,token,forwards,options,enabled,smart_group,created_at,updated_at)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			t.ID, t.Name, i, t.Entry, t.Exit, string(t.Transport), fb, string(t.Direction), t.EntryListen,
 			t.CarrierPort, t.Token, fw, op, boolInt(t.Enabled), t.SmartGroup, t.CreatedAt.Unix(), t.UpdatedAt.Unix()); err != nil {
+			return err
+		}
+	}
+	for _, n := range doc.Networks {
+		if _, err := tx.Exec(`INSERT INTO networks(id,name,kind,a,b,a_address,b_address,a_endpoint,b_endpoint,vni,mtu,enabled,created_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			n.ID, n.Name, string(n.Kind), n.A, n.B, n.AAddress, n.BAddress, n.AEndpoint, n.BEndpoint,
+			n.VNI, n.MTU, boolInt(n.Enabled), n.CreatedAt.Unix()); err != nil {
 			return err
 		}
 	}
