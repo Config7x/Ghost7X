@@ -644,22 +644,27 @@ type Candidate struct {
 
 // AgentReport is the heartbeat an agent sends to the panel.
 type AgentReport struct {
-	ServerID   string          `json:"server_id"`
-	Version    string          `json:"version"`
-	Channel    string          `json:"channel"`
-	OS         string          `json:"os"`
-	Arch       string          `json:"arch"`
-	CPUPct     float64         `json:"cpu_pct"`
-	RAMPct     float64         `json:"ram_pct"`
-	MemUsedMB  int64           `json:"mem_used_mb"`
-	Load1      float64         `json:"load1"`
-	UptimeSec  int64           `json:"uptime_sec"`
-	At         time.Time       `json:"at"`
-	Tunnels    []TunnelStatus  `json:"tunnels"`
-	NetTxBytes int64           `json:"net_tx_bytes"`
-	NetRxBytes int64           `json:"net_rx_bytes"`
-	AgentLink  string          `json:"agent_link,omitempty"`
-	Networks   []NetworkStatus `json:"networks,omitempty"`
+	ServerID    string          `json:"server_id"`
+	Version     string          `json:"version"`
+	Channel     string          `json:"channel"`
+	OS          string          `json:"os"`
+	Arch        string          `json:"arch"`
+	CPUPct      float64         `json:"cpu_pct"`
+	RAMPct      float64         `json:"ram_pct"`
+	MemUsedMB   int64           `json:"mem_used_mb"`
+	MemTotalMB  int64           `json:"mem_total_mb"`
+	DiskPct     float64         `json:"disk_pct"`
+	DiskTotalGB float64         `json:"disk_total_gb"`
+	SwapPct     float64         `json:"swap_pct"`
+	SwapTotalMB int64           `json:"swap_total_mb"`
+	Load1       float64         `json:"load1"`
+	UptimeSec   int64           `json:"uptime_sec"`
+	At          time.Time       `json:"at"`
+	Tunnels     []TunnelStatus  `json:"tunnels"`
+	NetTxBytes  int64           `json:"net_tx_bytes"`
+	NetRxBytes  int64           `json:"net_rx_bytes"`
+	AgentLink   string          `json:"agent_link,omitempty"`
+	Networks    []NetworkStatus `json:"networks,omitempty"`
 }
 
 // NetworkKind is the private link technology between two servers.
@@ -731,12 +736,17 @@ type Server struct {
 	CreatedAt     time.Time `json:"created_at"`
 	Notes         string    `json:"notes,omitempty"`
 	// Reported live numbers.
-	CPUPct    float64 `json:"cpu_pct"`
-	RAMPct    float64 `json:"ram_pct"`
-	Load1     float64 `json:"load1"`
-	UptimeSec int64   `json:"uptime_sec"`
-	AgentLink string  `json:"agent_link,omitempty"`
-	PublicIP  string  `json:"public_ip,omitempty"`
+	CPUPct      float64 `json:"cpu_pct"`
+	RAMPct      float64 `json:"ram_pct"`
+	MemTotalMB  int64   `json:"mem_total_mb,omitempty"`
+	DiskPct     float64 `json:"disk_pct,omitempty"`
+	DiskTotalGB float64 `json:"disk_total_gb,omitempty"`
+	SwapPct     float64 `json:"swap_pct,omitempty"`
+	SwapTotalMB int64   `json:"swap_total_mb,omitempty"`
+	Load1       float64 `json:"load1"`
+	UptimeSec   int64   `json:"uptime_sec"`
+	AgentLink   string  `json:"agent_link,omitempty"`
+	PublicIP    string  `json:"public_ip,omitempty"`
 }
 
 // RoleLabel translates a role.
