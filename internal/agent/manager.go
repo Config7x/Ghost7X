@@ -29,6 +29,10 @@ type Desired struct {
 	PeerAddr string `json:"peer_addr"`
 	BindAddr string `json:"bind_addr"`
 	PeerName string `json:"peer_name"`
+	// QuotaUsed is the bytes already counted toward this tunnel's quota in
+	// the current quota period (panel-side); the agent adds its own run
+	// totals on top for the fast-path cap check.
+	QuotaUsed int64 `json:"quota_used_bytes"`
 }
 
 // Manager owns every running tunnel on this agent.
@@ -47,6 +51,23 @@ type Manager struct {
 	// pending holds log lines produced while mu is held; they are emitted by
 	// flushLogs after the lock is released, because logTo needs mu itself.
 	pending []pendingLog
+	// updatePubkey is the release Ed25519 public key the panel distributes
+	// (empty = no signature checks on agent updates).
+	updatePubkey string
+}
+
+// SetUpdatePubkey records the release public key for agent-update checks.
+func (m *Manager) SetUpdatePubkey(key string) {
+	m.mu.Lock()
+	m.updatePubkey = key
+	m.mu.Unlock()
+}
+
+// UpdatePubkey returns the recorded release public key ("" when unset).
+func (m *Manager) UpdatePubkey() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.updatePubkey
 }
 
 type pendingLog struct {
@@ -95,6 +116,9 @@ type run struct {
 	sink    *tunnel.Sink
 	stats   *tunnel.Stats
 	stop    context.CancelFunc
+	// quotaBase is the panel-side quota usage when this run started; the
+	// agent-side cap check adds this run's own bytes on top of it.
+	quotaBase int64
 
 	rtt      atomic.Int64 // microseconds
 	loss     atomic.Int64 // permille
@@ -134,8 +158,13 @@ func (r *run) health() (rttMs, lossPct float64, up bool) {
 	return float64(r.rtt.Load()) / 1000.0, float64(r.loss.Load()) / 10.0, r.probeOK.Load()
 }
 
-// key returns a stable fingerprint of the desired configuration.
+// key returns a stable fingerprint of the desired configuration. Display
+// names and the panel-side quota counter are excluded: renaming a tunnel (or
+// the quota counter moving) must not restart its carrier.
 func desiredKey(d Desired) string {
+	d.Name = ""
+	d.PeerName = ""
+	d.QuotaUsed = 0
 	b, _ := json.Marshal(struct {
 		D Desired
 	}{d})
@@ -171,11 +200,17 @@ func (m *Manager) Apply(ctx context.Context, desired []Desired) {
 	// Start new runs.
 	for _, d := range desired {
 		m.mu.Lock()
-		_, running := m.runs[d.ID]
-		m.mu.Unlock()
+		r, running := m.runs[d.ID]
 		if running {
+			// The carrier is unchanged: refresh the display-only fields
+			// (name, peer name, quota counter) without restarting it.
+			r.desired.Name = d.Name
+			r.desired.PeerName = d.PeerName
+			r.desired.QuotaUsed = d.QuotaUsed
+			m.mu.Unlock()
 			continue
 		}
+		m.mu.Unlock()
 		r, err := m.startRun(ctx, d)
 		if err != nil {
 			r = &run{desired: d, key: desiredKey(d), stats: tunnel.NewStats()}
@@ -188,16 +223,14 @@ func (m *Manager) Apply(ctx context.Context, desired []Desired) {
 		m.mu.Unlock()
 	}
 
-	m.mu.Lock()
 	m.rebuildGroups()
-	m.mu.Unlock()
 	m.flushLogs()
 }
 
 // startRun creates the carrier engine for one tunnel.
 func (m *Manager) startRun(parent context.Context, d Desired) (*run, error) {
 	ctx, cancel := context.WithCancel(parent)
-	r := &run{desired: d, key: desiredKey(d), stats: tunnel.NewStats(), stop: cancel}
+	r := &run{desired: d, key: desiredKey(d), stats: tunnel.NewStats(), stop: cancel, quotaBase: d.QuotaUsed}
 	t := d.Tunnel
 
 	peerAddr := net.JoinHostPort(d.PeerAddr, itoa(t.CarrierPort))
@@ -245,6 +278,15 @@ func (m *Manager) startRun(parent context.Context, d Desired) (*run, error) {
 				r.addLog("warn", "agent", "sink stopped: "+err.Error())
 			}
 		}()
+	} else {
+		// The entry side has no Sink, so nothing drains carrier streams:
+		// without an echo loop the exit's health probe can never succeed
+		// (0.3.8: a live reverse tunnel showed degraded / loss 100% on
+		// the exit while the entry probed fine). Echo probe streams here;
+		// anything else arriving is closed by RunProbeEcho.
+		go tunnel.RunProbeEcho(ctx, rt, func(format string, args ...any) {
+			m.logTo(t.ID, "info", format, args...)
+		})
 	}
 	// Some single-stream listeners need no Start-time dial; keep trying until
 	// the carrier is established.
@@ -263,6 +305,10 @@ func (m *Manager) retryLoop(ctx context.Context, r *run) {
 			return
 		case <-ticker.C:
 		}
+		if m.quotaReached(r) {
+			m.stopRunForQuota(r)
+			return
+		}
 		if r.rt == nil || r.rt.Established() {
 			continue
 		}
@@ -272,6 +318,46 @@ func (m *Manager) retryLoop(ctx context.Context, r *run) {
 		}
 		r.lastErr.Store("")
 	}
+}
+
+// quotaReached reports whether this run has passed its quota cap: the
+// panel-side usage when the run started plus this run's own bytes, in the
+// configured direction. The panel's one-minute quota tick stays the
+// authority (it also disables the tunnel); this is only the fast path that
+// stops traffic at once.
+func (m *Manager) quotaReached(r *run) bool {
+	o := r.desired.Options.Effective()
+	if o.QuotaGB <= 0 || !r.desired.Enabled {
+		return false
+	}
+	cap := int64(o.QuotaGB * 1e9)
+	tx, rx, _, _, _ := r.stats.Snapshot()
+	var used int64
+	switch o.QuotaDirectionEff() {
+	case "upload":
+		used = tx
+	case "download":
+		used = rx
+	default:
+		used = tx + rx
+	}
+	return r.quotaBase+used >= cap
+}
+
+// stopRunForQuota stops a run that hit its quota cap and records why.
+func (m *Manager) stopRunForQuota(r *run) {
+	m.mu.Lock()
+	if cur, ok := m.runs[r.desired.ID]; !ok || cur != r {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.runs, r.desired.ID)
+	m.mu.Unlock()
+	closeRun(r)
+	m.rebuildGroups()
+	r.addLog("warn", "agent", "quota reached, tunnel stopped")
+	m.logf("tunnel %s stopped: quota reached", r.desired.Name)
+	m.flushLogs()
 }
 
 // probeLoop measures the end-to-end path across the tunnel.
@@ -330,11 +416,34 @@ func (m *Manager) probeOnce(ctx context.Context, r *run) {
 
 // rebuildGroups (re)binds the entry listening ports. Groups with an unchanged
 // signature keep their sockets and their live connections.
+//
+// It takes m.mu itself, in three phases: snapshot + close under the lock,
+// start the new listeners WITHOUT the lock, install them under the lock
+// again. Starting a group must never run under m.mu: PortGroup.Start logs a
+// partial bind failure (TCP bound, UDP failed, or vice versa) through the
+// manager Logf, which takes m.mu — holding it across Start deadlocks the
+// agent exactly when a port is half-occupied (0.3.8). queueLog is likewise
+// lock-only, so start results are collected locally and queued in phase 3.
 func (m *Manager) rebuildGroups() {
 	type member struct {
 		runID string
 		path  *tunnel.Path
 	}
+	type pendingGroup struct {
+		key  string
+		sig  string
+		meta struct {
+			port     int
+			bindAddr string
+			smart    bool
+			proto    string
+		}
+		members []member
+		keys    map[string]string // runID -> desiredKey at snapshot time
+		group   *tunnel.PortGroup
+	}
+
+	m.mu.Lock()
 	groupMembers := map[string][]member{}
 	groupMeta := map[string]struct {
 		port     int
@@ -400,14 +509,16 @@ func (m *Manager) rebuildGroups() {
 		}
 	}
 
-	// Close groups that vanished or changed.
+	// Close groups that vanished or changed. PortGroup.Close never logs,
+	// so this is safe under the lock.
 	for key, g := range m.groups {
 		if sigs[key] == "" || sigs[key] != gSignature(g) {
 			_ = g.Close()
 			delete(m.groups, key)
 		}
 	}
-	// Open the missing ones.
+	// Build the missing groups (without starting them yet).
+	var pending []*pendingGroup
 	for key, members := range groupMembers {
 		if _, ok := m.groups[key]; ok {
 			continue
@@ -421,9 +532,11 @@ func (m *Manager) rebuildGroups() {
 		if meta.smart {
 			sel = *tunnel.NewSelector()
 		}
+		keys := map[string]string{}
 		for _, mem := range members {
 			paths = append(paths, mem.path)
 			r := m.runs[mem.runID]
+			keys[mem.runID] = r.key
 			if stats == nil {
 				stats = r.stats
 				limit = tunnel.NewRateLimiter(r.desired.Options.Effective().RateLimitMbps)
@@ -447,18 +560,63 @@ func (m *Manager) rebuildGroups() {
 		if meta.smart {
 			g.Selector = &sel
 		}
-		if err := g.Start(m.ctx); err != nil {
-			for _, mem := range members {
-				m.queueLog(mem.runID, "error", fmt.Sprintf("port %d: %v", meta.port, err))
+		pg := &pendingGroup{key: key, sig: sigs[key], members: members, keys: keys, group: g}
+		pg.meta.port, pg.meta.bindAddr, pg.meta.smart, pg.meta.proto = meta.port, meta.bindAddr, meta.smart, meta.proto
+		pending = append(pending, pg)
+	}
+	ctx := m.ctx
+	m.mu.Unlock()
+
+	// Phase 2: start the listeners with the manager lock released, so the
+	// Logf call inside Start (partial bind failure) can take m.mu.
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	type startedGroup struct {
+		pg  *pendingGroup
+		err error
+	}
+	started := make([]startedGroup, 0, len(pending))
+	for _, pg := range pending {
+		started = append(started, startedGroup{pg: pg, err: pg.group.Start(ctx)})
+	}
+
+	// Phase 3: install the groups that started, under the lock again. A
+	// group is dropped (and closed) when a concurrent Apply already
+	// installed one for the key or its member runs have been replaced
+	// since the snapshot — the next Apply rebuilds it.
+	m.mu.Lock()
+	for _, st := range started {
+		pg := st.pg
+		if st.err != nil {
+			for _, mem := range pg.members {
+				m.queueLog(mem.runID, "error", fmt.Sprintf("port %d: %v", pg.meta.port, st.err))
 			}
 			continue
 		}
-		g.SetSignature(sigs[key])
-		m.groups[key] = g
-		for _, mem := range members {
-			m.queueLog(mem.runID, "info", fmt.Sprintf("listening on %s:%d/%s", meta.bindAddr, meta.port, meta.proto))
+		if _, ok := m.groups[pg.key]; ok {
+			_ = pg.group.Close()
+			continue
+		}
+		stale := false
+		for runID, key := range pg.keys {
+			r, ok := m.runs[runID]
+			if !ok || r.key != key {
+				stale = true
+				break
+			}
+		}
+		if stale {
+			_ = pg.group.Close()
+			continue
+		}
+		pg.group.SetSignature(pg.sig)
+		m.groups[pg.key] = pg.group
+		for _, mem := range pg.members {
+			m.queueLog(mem.runID, "info", fmt.Sprintf("listening on %s:%d/%s", pg.meta.bindAddr, pg.meta.port, pg.meta.proto))
 		}
 	}
+	m.mu.Unlock()
 }
 
 func gSignature(g *tunnel.PortGroup) string { return g.Signature() }
@@ -543,6 +701,7 @@ func (m *Manager) Status() []model.TunnelStatus {
 			st.LastError = r.rt.LastError()
 			st.Streams = r.rt.StreamCount()
 			st.StreamsMax = r.rt.StreamLimit()
+			st.Full = streamFull(st.Streams, st.StreamsMax)
 		} else {
 			if v, ok := r.lastErr.Load().(string); ok {
 				st.LastError = v
@@ -642,20 +801,36 @@ func (m *Manager) Restart(id string) error {
 	}
 	m.mu.Lock()
 	m.runs[id] = nr
-	m.rebuildGroups()
 	m.mu.Unlock()
+	m.rebuildGroups()
 	m.flushLogs()
 	return nil
 }
 
 // Diagnose runs the local checks for one tunnel and returns a readable report.
+// streamFull reports whether the live stream count reached the limit.
+func streamFull(streams, max int) bool {
+	return max > 0 && streams >= max
+}
+
 // LinkTest measures the path to a peer host and recommends a carrier.
-func (m *Manager) LinkTest(ctx context.Context, host string, port, count int) (string, error) {
+// transport is the carrier the operator asked about: the probe itself stays
+// a TCP/ICMP path measurement (no carrier is established), and the result
+// records the request plus whether the recommendation matches it.
+func (m *Manager) LinkTest(ctx context.Context, host string, port, count int, transport string) (string, error) {
 	if strings.TrimSpace(host) == "" {
 		return "", errors.New("linktest needs a host")
 	}
 	res := linktest.Run(ctx, host, port, count)
-	b, _ := json.Marshal(res)
+	out := map[string]any{
+		"host": res.Host, "port": res.Port,
+		"tcp_rtt_ms": res.TCPRTT, "tcp_jitter_ms": res.TCPJitter, "tcp_loss_pct": res.TCPLoss,
+		"icmp_rtt_ms": res.ICMPRTT, "icmp_jitter_ms": res.ICMPJitter, "icmp_loss_pct": res.ICMPLoss,
+		"icmp_ok": res.ICMPOK, "recommend": res.Recommend, "reason": res.Reason, "at": res.At,
+		"transport":       transport,
+		"transport_match": transport == "" || transport == res.Recommend,
+	}
+	b, _ := json.Marshal(out)
 	m.logf("linktest %s: %s", host, res.Recommend)
 	return string(b), nil
 }
