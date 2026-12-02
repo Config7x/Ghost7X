@@ -2,8 +2,11 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,6 +131,52 @@ func (m *Manager) ApplyNetworks(ctx context.Context, specs []model.NetworkSpec) 
 		}
 		delete(m.nets.state, id)
 	}
+	// Persist the last specs on disk so a restarted agent can bring its
+	// links up BEFORE the first panel sync — otherwise a panel reachable
+	// only via GRE can never be reached to learn about the GRE link.
+	m.persistNetworks(specs)
+}
+
+// networksFile is where the last applied link specs are kept.
+func (m *Manager) networksFile() string {
+	return filepath.Join(m.stateDir, "networks.json")
+}
+
+// persistNetworks saves the desired link specs (best effort).
+func (m *Manager) persistNetworks(specs []model.NetworkSpec) {
+	if m.stateDir == "" {
+		return
+	}
+	raw, err := json.Marshal(specs)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(m.networksFile(), raw, 0o600)
+}
+
+// loadPersistedNetworks reads the last saved link specs, if any.
+func (m *Manager) loadPersistedNetworks() ([]model.NetworkSpec, error) {
+	raw, err := os.ReadFile(m.networksFile())
+	if err != nil {
+		return nil, err
+	}
+	var specs []model.NetworkSpec
+	if err := json.Unmarshal(raw, &specs); err != nil {
+		return nil, err
+	}
+	return specs, nil
+}
+
+// ApplyPersistedNetworks brings up the links saved by an earlier run, before
+// the first panel sync. A panel reachable only through one of those links
+// depends on this; failures are logged, never fatal.
+func (m *Manager) ApplyPersistedNetworks(ctx context.Context) {
+	specs, err := m.loadPersistedNetworks()
+	if err != nil || len(specs) == 0 {
+		return
+	}
+	m.logf("applying %d persisted networks before first sync", len(specs))
+	m.ApplyNetworks(ctx, specs)
 }
 
 // NetworkStatuses returns what this agent knows about its links.
