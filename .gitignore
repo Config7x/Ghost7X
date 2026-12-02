@@ -1,0 +1,23 @@
+# Build output
+/bin/
+/dist/
+/ghost7x
+*.exe
+*.test
+*.out
+
+# Data and runtime
+*.db
+*.db-journal
+*.db-wal
+/data/
+*.log
+
+# Editor and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Prebuilt binaries (shipped with release archives, not tracked)
+/binaries/

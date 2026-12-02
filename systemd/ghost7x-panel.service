@@ -1,0 +1,19 @@
+[Unit]
+Description=Ghost7X panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ghost7x-panel -listen 0.0.0.0:8443 -data-dir /var/lib/ghost7x
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ghost7x
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

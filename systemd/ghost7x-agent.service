@@ -1,0 +1,20 @@
+[Unit]
+Description=Ghost7X agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/ghost7x-agent -config /etc/ghost7x/agent.json
+Restart=always
+RestartSec=3
+LimitNOFILE=1048576
+# The raw carriers (paqet, xdi, ip-spoof) need CAP_NET_RAW.
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/etc/ghost7x /var/lib/ghost7x
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
