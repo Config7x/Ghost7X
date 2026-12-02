@@ -22,6 +22,10 @@ type agentTunnel struct {
 	PeerAddr string `json:"peer_addr"`
 	BindAddr string `json:"bind_addr"`
 	PeerName string `json:"peer_name"`
+	// QuotaUsed is the bytes already counted toward this tunnel's quota in
+	// the current quota period, so the agent can stop the tunnel at the cap
+	// without waiting for the panel's one-minute quota tick.
+	QuotaUsed int64 `json:"quota_used_bytes"`
 }
 
 // syncRequest is the agent heartbeat and the long-poll cursor.
@@ -137,6 +141,23 @@ func (a *App) desiredState(srv *model.Server) ([]agentTunnel, []model.NetworkSpe
 			PeerName: peer.Name,
 			BindAddr: "0.0.0.0",
 		}
+		// Clamp the effective MSS to the global clamp when one is set, so
+		// old tunnels pick it up without being re-saved.
+		if gm := a.globalMSS(); gm > 0 && at.Options.Effective().MSS > gm {
+			at.Options.MSS = gm
+		}
+		// Quota already used in this period, for the agent-side cap check.
+		if o := t.Options.Effective(); o.QuotaGB > 0 {
+			tx, rx := a.store.UsagePeriod(t.ID, o.QuotaRenewalDayEff())
+			switch o.QuotaDirectionEff() {
+			case "upload":
+				at.QuotaUsed = tx
+			case "download":
+				at.QuotaUsed = rx
+			default:
+				at.QuotaUsed = tx + rx
+			}
+		}
 		if t.EntryListen != "" {
 			at.BindAddr = t.EntryListen
 		}
@@ -145,6 +166,7 @@ func (a *App) desiredState(srv *model.Server) ([]agentTunnel, []model.NetworkSpe
 	settings := map[string]string{
 		"speedtest_enabled": a.store.Setting("speedtest_enabled"),
 		"alerts_enabled":    a.store.Setting("alerts_enabled"),
+		"update_pubkey":     a.store.Setting("update_pubkey"),
 		"reverse_enabled":   "0",
 	}
 	if srv.Reverse {
@@ -235,7 +257,9 @@ func (a *App) handleAgentSync(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			if wasOffline {
 				a.store.AddEvent(model.Event{Kind: "server", Level: "info", Subject: srv.ID, Message: srv.Name + " is online"})
-				a.notifyTelegram("🟢 سرور " + srv.Name + " آنلاین شد")
+				if a.alertKindEnabled("alert_up") && !a.inQuietPeriod() {
+					a.notifyTelegram("🟢 سرور " + srv.Name + " آنلاین شد")
+				}
 			}
 		}
 	}
