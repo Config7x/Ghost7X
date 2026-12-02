@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Ghost7X logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#g)" d="M64 8C40 8 22 28 22 52v48a14 14 0 0 0 28 0 14 14 0 0 0 28 0 14 14 0 0 0 28 0V52C106 28 88 8 64 8Z"/>
+  <ellipse cx="48" cy="52" rx="7" ry="9" fill="#0f172a"/>
+  <ellipse cx="80" cy="52" rx="7" ry="9" fill="#0f172a"/>
+  <ellipse cx="64" cy="74" rx="5" ry="7" fill="#0f172a" opacity="0.8"/>
+</svg>
