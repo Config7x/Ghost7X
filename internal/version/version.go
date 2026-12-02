@@ -3,7 +3,7 @@ package version
 
 // Version is the semantic version of this build. The release pipeline
 // stamps it with -ldflags "-X ghost7x/internal/version.Version=...".
-var Version = "0.3.7"
+var Version = "0.3.8"
 
 // Channel is "stable" or "beta" and is reported to the panel so the
 // update machinery can decide what to offer an agent.
