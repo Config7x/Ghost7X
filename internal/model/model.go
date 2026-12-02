@@ -531,10 +531,15 @@ func (t Tunnel) Validate() []string {
 	if o.Encryption == EncryptionNone {
 		problems = append(problems, "encryption is disabled (red flag: traffic is readable on the path)")
 	}
-	if o.DSCP != 0 && t.Transport.IsUDP() {
+	// DSCP and duplicate are checked on the options as the operator wrote
+	// them, NOT on the profile table: a profile's DSCP/duplicate apply
+	// where the transport allows them and are ignored where they cannot,
+	// so Gaming and Ultra speed must save on every transport. Only an
+	// explicit value the transport cannot use is still rejected.
+	if t.Options.DSCP != 0 && t.Transport.IsUDP() {
 		problems = append(problems, "DSCP marking is not applied to UDP/QUIC carriers")
 	}
-	if o.Duplicate > 0 && !t.Transport.IsUDP() {
+	if t.Options.Duplicate > 0 && !t.Transport.IsUDP() {
 		problems = append(problems, "duplication has no effect on reliably-streamed TCP carriers")
 	}
 	return problems
