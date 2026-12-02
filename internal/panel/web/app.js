@@ -205,6 +205,30 @@
       st_degraded: "ضعیف",
       st_stopped: "متوقف",
       st_paused: "موقتاً متوقف",
+      appearance: "ظاهر",
+      appearance_hint: "تم و رنگ فقط در همین مرورگر ذخیره می‌شود.",
+      theme: "تم",
+      theme_dark: "تیره",
+      theme_light: "روشن",
+      accent: "رنگ",
+      all_ok: "همه سالم‌اند",
+      live_now: "زنده",
+      legend_unknown: "نامشخص",
+      map_click_hint: "روی یک تونل یا سرور بزنید.",
+      empty_servers_title: "هنوز سروری اضافه نشده",
+      empty_servers_lead: "دو سرور اضافه کنید — یکی ورودی (ایران) و یکی خروجی (خارج) — تا اولین تونل را بسازید.",
+      empty_tunnels_lead: "هنوز تونلی ساخته نشده است. از بخش تونل‌ها اولین تونل را بسازید.",
+      server_summary: "خلاصه سرور",
+      tunnel_detail: "جزئیات تونل",
+      view_all: "مشاهده همه",
+      total: "مجموع",
+      expires: "توکن نصب موقت است؛ هرچه زودتر روی سرور اجرا کنید.",
+      no_ping: "بدون پینگ",
+      load: "بار",
+      readings: "خوانش",
+      up_for: "فعال",
+      preset: "پیش‌فرض",
+      preset_backpack: "بک‌پک",
     },
     en: {
       tagline: "Tunnel control panel",
@@ -407,6 +431,30 @@
       st_degraded: "degraded",
       st_stopped: "stopped",
       st_paused: "paused",
+      appearance: "Appearance",
+      appearance_hint: "Theme and accent are saved in this browser only.",
+      theme: "Theme",
+      theme_dark: "Dark",
+      theme_light: "Light",
+      accent: "Accent",
+      all_ok: "All healthy",
+      live_now: "Live",
+      legend_unknown: "Unknown",
+      map_click_hint: "Tap a tunnel or a server.",
+      empty_servers_title: "No servers yet",
+      empty_servers_lead: "Add two servers — one entry (Iran) and one exit (abroad) — then build your first tunnel.",
+      empty_tunnels_lead: "No tunnels yet. Build the first one from the Tunnels section.",
+      server_summary: "Server summary",
+      tunnel_detail: "Tunnel details",
+      view_all: "View all",
+      total: "Total",
+      expires: "The install token is short-lived; run it on the server soon.",
+      no_ping: "No ping",
+      load: "Load",
+      readings: "readings",
+      up_for: "up",
+      preset: "Preset",
+      preset_backpack: "BackPack",
     },
   };
 
@@ -427,11 +475,105 @@
     es: null,
   };
 
+  // Client-side RTT ring buffer: the API exposes no ping history, so the
+  // tunnel sparkline is built from the RTT values each SSE state push
+  // already delivers (last ~30 readings per tunnel). No Go/API change.
+  const rttHist = {};
+  const rttLastPush = {};
+  function ingestState(st) {
+    S.state = st;
+    const now = Date.now();
+    (st.tunnels || []).forEach((x) => {
+      const r = Number((x.status || {}).rtt_ms);
+      if (!r) return;
+      const hist = rttHist[x.id] || (rttHist[x.id] = []);
+      if (hist.length && hist[hist.length - 1] === r && now - (rttLastPush[x.id] || 0) < 1500) return;
+      hist.push(r);
+      if (hist.length > 30) hist.shift();
+      rttLastPush[x.id] = now;
+    });
+  }
+  function uptimeStr(sec) {
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    if (sec < 60) return sec + "s";
+    const m = Math.floor(sec / 60);
+    if (m < 60) return m + "m";
+    const h = Math.floor(m / 60);
+    if (h < 48) return h + "h" + (m % 60 ? " " + (m % 60) + "m" : "");
+    return Math.floor(h / 24) + "d" + (h % 24 ? " " + (h % 24) + "h" : "");
+  }
+
   const $app = document.getElementById("app");
   const $toast = document.getElementById("toast");
 
   const t = (k) => (I18N[S.lang] && I18N[S.lang][k]) || I18N.en[k] || k;
   const dir = () => (S.lang === "fa" ? "rtl" : "ltr");
+
+  // Ghost mark (from assets/logo.svg) and the inline icon set. Icons are
+  // stroke SVGs, no emoji, no external assets.
+  const GHOST_SVG = `<svg viewBox="0 0 128 128" role="img" aria-label="Ghost7X"><defs><linearGradient id="g7xg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs><path fill="url(#g7xg)" d="M64 8C40 8 22 28 22 52v48a14 14 0 0 0 28 0 14 14 0 0 0 28 0 14 14 0 0 0 28 0V52C106 28 88 8 64 8Z"/><ellipse cx="48" cy="52" rx="7" ry="9" fill="#0f172a"/><ellipse cx="80" cy="52" rx="7" ry="9" fill="#0f172a"/><ellipse cx="64" cy="74" rx="5" ry="7" fill="#0f172a" opacity="0.8"/></svg>`;
+
+  const _ic = (inner) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  const ICONS = {
+    dashboard: _ic('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+    servers: _ic('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7.5h8M8 12h8M8 16.5h5"/>'),
+    tunnels: _ic('<circle cx="4" cy="12" r="1.7" fill="currentColor" stroke="none"/><path d="M6 12h11M14 7.5l4.5 4.5L14 16.5"/>'),
+    networks: _ic('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.6 3 14.4 0 18M12 3c-3 3.6-3 14.4 0 18"/>'),
+    speedtest: _ic('<path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4.2-5.2"/><path d="M3 19h18"/>'),
+    usage: _ic('<path d="M5 20v-6M11 20V6M17 20v-9"/><path d="M3 20h18"/>'),
+    logs: _ic('<path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1" fill="currentColor" stroke="none"/>'),
+    health: _ic('<path d="M3 12h4l3 8 4-16 3 8h4"/>'),
+    settings: _ic('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>'),
+    help: _ic('<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.6 2.6 0 1 1 3.5 2.4c-.8.35-1.1.8-1.1 1.6"/><circle cx="12" cy="17" r=".7" fill="currentColor" stroke="none"/>'),
+    theme: _ic('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" opacity=".45"/>'),
+    logout: _ic('<path d="M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8"/><path d="M10 12h11M17.5 8l4 4-4 4"/>'),
+  };
+  const icon = (name) => ICONS[name] || "";
+
+  // Theme + accent (BackPack-style: header popover, localStorage only — the
+  // settings API rejects unknown keys, so nothing is sent to the backend).
+  const ACCENTS = [
+    { id: "azure", c: "#41bbd9" },
+    { id: "signal", c: "#4cc38a" },
+    { id: "violet", c: "#a78bfa" },
+    { id: "ember", c: "#f6511d" },
+  ];
+  function applyTheme() {
+    const root = document.documentElement;
+    root.dataset.theme = localStorage.getItem("g7x.theme") || "dark";
+    root.dataset.accent = localStorage.getItem("g7x.accent") || "azure";
+  }
+  function setTheme(th) { localStorage.setItem("g7x.theme", th); applyTheme(); syncAppearance(); }
+  function setAccent(ac) { localStorage.setItem("g7x.accent", ac); applyTheme(); syncAppearance(); }
+  function syncAppearance() {
+    const th = localStorage.getItem("g7x.theme") || "dark";
+    const ac = localStorage.getItem("g7x.accent") || "azure";
+    document.querySelectorAll("[data-theme-opt]").forEach((b) => {
+      const on = b.dataset.themeOpt === th;
+      b.classList.toggle("on", on);
+      b.classList.toggle("active", on);
+    });
+    document.querySelectorAll("[data-accent-opt]").forEach((b) => {
+      const on = b.dataset.accentOpt === ac;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  function bindAppearance(root) {
+    if (!root) return;
+    root.querySelectorAll("[data-theme-opt]").forEach((b) => {
+      b.addEventListener("click", () => setTheme(b.dataset.themeOpt));
+    });
+    root.querySelectorAll("[data-accent-opt]").forEach((b) => {
+      b.addEventListener("click", () => setAccent(b.dataset.accentOpt));
+    });
+    root.querySelectorAll("[data-preset]").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (b.dataset.preset === "backpack") { setTheme("dark"); setAccent("azure"); }
+      });
+    });
+    syncAppearance();
+  }
 
   function esc(v) {
     return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({
@@ -496,6 +638,7 @@
   // ---- auth -------------------------------------------------------------
 
   async function boot() {
+    applyTheme();
     let session;
     try {
       session = await api("GET", "/api/session");
@@ -523,7 +666,7 @@
     $app.innerHTML = `
       <div class="auth">
         <form class="card" id="setup-form">
-          <div class="brand"><span class="logo">G7</span><span>Ghost7X</span></div>
+          <div class="brand"><span class="logo">${GHOST_SVG}</span><span>Ghost7X</span></div>
           <h1>${esc(t("setup_title"))}</h1>
           <p class="hint">${esc(t("setup_lead"))}</p>
           <label class="field"><span>${esc(t("password"))}</span>
@@ -556,7 +699,7 @@
     $app.innerHTML = `
       <div class="auth">
         <form class="card" id="login-form">
-          <div class="brand"><span class="logo">G7</span><span>Ghost7X</span></div>
+          <div class="brand"><span class="logo">${GHOST_SVG}</span><span>Ghost7X</span></div>
           <h1>${esc(t("login_title"))}</h1>
           <p class="hint">${esc(t("tagline"))}</p>
           <label class="field mt"><span>${esc(t("password"))}</span>
@@ -582,27 +725,58 @@
 
   // ---- shell ------------------------------------------------------------
 
+  async function doLogout() {
+    try { await api("POST", "/api/logout", {}); } catch { /* ignore */ }
+    S.csrf = "";
+    if (S.es) { S.es.close(); S.es = null; }
+    renderLogin();
+  }
+
+  function appearancePopover() {
+    const dots = ACCENTS.map((a) => `<button type="button" data-accent-opt="${a.id}" style="--c:${a.c}" aria-label="${a.id}" aria-pressed="false"></button>`).join("");
+    return `<h4>${esc(t("theme"))}</h4>
+      <div class="seg">
+        <button type="button" data-theme-opt="dark">${esc(t("theme_dark"))}</button>
+        <button type="button" data-theme-opt="light">${esc(t("theme_light"))}</button>
+      </div>
+      <h4>${esc(t("accent"))}</h4>
+      <div class="dots">${dots}</div>
+      <h4>${esc(t("preset"))}</h4>
+      <button type="button" class="btn small preset-btn" data-preset="backpack">${esc(t("preset_backpack"))}</button>`;
+  }
+
   async function renderApp() {
     $app.innerHTML = `
-      <div class="shell">
-        <header class="topbar">
-          <div class="brand"><span class="logo">G7</span><span>Ghost7X<br><small id="ver"></small></span></div>
+      <div class="app-shell">
+        <aside class="sidebar">
           <nav class="nav" id="nav">
-            <button data-view="dashboard">${esc(t("nav_dashboard"))}</button>
-            <button data-view="servers">${esc(t("nav_servers"))}</button>
-            <button data-view="tunnels">${esc(t("nav_tunnels"))}</button>
-            <button data-view="networks">${esc(t("nav_networks"))}</button>
-            <button data-view="speedtest">${esc(t("nav_speedtest"))}</button>
-            <button data-view="usage">${esc(t("nav_usage"))}</button>
-            <button data-view="logs">${esc(t("nav_logs"))}</button>
-            <button data-view="health">${esc(t("nav_health"))}</button>
-            <button data-view="settings">${esc(t("nav_settings"))}</button>
-            <button id="help-btn" type="button" aria-label="${esc(t("help"))}">?</button>
+            <button data-view="dashboard">${icon("dashboard")}<span>${esc(t("nav_dashboard"))}</span></button>
+            <button data-view="servers">${icon("servers")}<span>${esc(t("nav_servers"))}</span></button>
+            <button data-view="tunnels">${icon("tunnels")}<span>${esc(t("nav_tunnels"))}</span></button>
+            <button data-view="networks">${icon("networks")}<span>${esc(t("nav_networks"))}</span></button>
+            <button data-view="speedtest">${icon("speedtest")}<span>${esc(t("nav_speedtest"))}</span></button>
+            <button data-view="usage">${icon("usage")}<span>${esc(t("nav_usage"))}</span></button>
+            <button data-view="logs">${icon("logs")}<span>${esc(t("nav_logs"))}</span></button>
+            <button data-view="health">${icon("health")}<span>${esc(t("nav_health"))}</span></button>
+            <button data-view="settings">${icon("settings")}<span>${esc(t("nav_settings"))}</span></button>
+            <button id="help-btn" type="button">${icon("help")}<span>${esc(t("help"))}</span></button>
           </nav>
-        </header>
-        <main id="main" class="mt"></main>
+          <div class="side-foot" id="side-foot"></div>
+        </aside>
+        <div class="main-col">
+          <header class="topbar">
+            <div class="brand"><span class="logo">${GHOST_SVG}</span><span>Ghost7X<br><small id="ver"></small></span></div>
+            <div class="health-chips" id="health-chips"></div>
+            <div class="top-actions">
+              <button class="icon-btn" id="theme-btn" type="button" aria-label="${esc(t("appearance"))}">${icon("theme")}</button>
+              <button class="icon-btn" id="logout-top" type="button" aria-label="${esc(t("logout"))}">${icon("logout")}</button>
+            </div>
+          </header>
+          <main id="main" class="shell"></main>
+        </div>
       </div>
-      <div id="modal-root"></div>`;
+      <div id="modal-root"></div>
+      <div class="appear" id="appear" hidden></div>`;
     document.getElementById("nav").addEventListener("click", (ev) => {
       const b = ev.target.closest("button[data-view]");
       if (!b) return;
@@ -611,6 +785,44 @@
     });
     const helpBtn = document.getElementById("help-btn");
     if (helpBtn) helpBtn.addEventListener("click", () => showHelp());
+    document.getElementById("logout-top").addEventListener("click", () => doLogout());
+    const appear = document.getElementById("appear");
+    appear.innerHTML = appearancePopover();
+    bindAppearance(appear);
+    const themeBtn = document.getElementById("theme-btn");
+    themeBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const r = themeBtn.getBoundingClientRect();
+      appear.style.top = Math.min(window.innerHeight - 200, r.bottom + 8) + "px";
+      appear.style.left = Math.max(8, r.right - 236) + "px";
+      const opening = appear.hidden || !appear.classList.contains("on");
+      appear.hidden = false;
+      requestAnimationFrame(() => appear.classList.toggle("on", opening));
+    });
+    if (!S.appearWired) {
+      S.appearWired = true;
+      document.addEventListener("click", (ev) => {
+        const ap = document.getElementById("appear");
+        if (!ap || !ap.classList.contains("on")) return;
+        if (ev.target.closest("#appear, #theme-btn")) return;
+        ap.classList.remove("on");
+      });
+    }
+    if (!$app._gotoWired) {
+      $app._gotoWired = true;
+      const go = (el) => { S.view = el.dataset.goto; paint(); };
+      $app.addEventListener("click", (ev) => {
+        const g = ev.target.closest("[data-goto]");
+        if (g) go(g);
+      });
+      $app.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        const g = ev.target.closest("[data-goto]");
+        if (!g) return;
+        ev.preventDefault();
+        go(g);
+      });
+    }
     await refresh();
     startStream();
     installPalette();
@@ -622,7 +834,7 @@
     const es = new EventSource("/api/stream");
     S.es = es;
     es.addEventListener("state", (ev) => {
-      try { S.state = JSON.parse(ev.data); paint(); } catch { /* ignore */ }
+      try { ingestState(JSON.parse(ev.data)); paint(); } catch { /* ignore */ }
     });
     es.addEventListener("error", () => {
       if (es.readyState === EventSource.CLOSED) {
@@ -634,13 +846,56 @@
 
   async function refresh() {
     try {
-      S.state = await api("GET", "/api/state");
+      ingestState(await api("GET", "/api/state"));
     } catch (e) {
       if (e.status === 401) return renderLogin();
       toast(e.message, "error");
       return;
     }
     paint();
+  }
+
+  function countProblems() {
+    const st = S.state;
+    if (!st) return 0;
+    let n = 0;
+    (st.tunnels || []).forEach((x) => {
+      if ((x.problems || []).length) n += x.problems.length;
+      else if (x.status && x.status.state === "down") n += 1;
+    });
+    (st.servers || []).forEach((s) => { if (!s.online) n += 1; });
+    return n;
+  }
+
+  function paintHealth() {
+    const st = S.state;
+    if (!st) return;
+    const servers = st.servers || [];
+    const tunnels = st.tunnels || [];
+    const online = servers.filter((s) => s.online).length;
+    const up = tunnels.filter((x) => x.status && x.status.state === "up").length;
+    const problems = countProblems();
+    const chips = document.getElementById("health-chips");
+    if (chips) {
+      const sCls = !servers.length ? "" : online === servers.length ? "ok" : online === 0 ? "err" : "warn";
+      const tCls = !tunnels.length ? "" : up === tunnels.length ? "ok" : up === 0 ? "err" : "warn";
+      chips.innerHTML = `<span class="chip ${sCls}"><span class="dot"></span>${esc(t("servers_total"))} ${online}/${servers.length}</span>`
+        + `<span class="chip ${tCls}"><span class="dot"></span>${esc(t("tunnels_up"))} ${up}/${tunnels.length}</span>`
+        + (problems ? `<span class="chip err"><span class="dot"></span>${problems} ${esc(t("problems"))}</span>` : "");
+    }
+    const foot = document.getElementById("side-foot");
+    if (foot) {
+      const info = st.info || {};
+      foot.innerHTML = `<span>Ghost7X <b dir="ltr">v${esc(info.version || "?")}</b></span><span>${esc(t("uptime"))}: ${Math.floor((info.uptime_sec || 0) / 60)}m</span>`;
+    }
+    const hb = document.querySelector('#nav button[data-view="health"]');
+    if (hb) {
+      let b = hb.querySelector(".nav-badge");
+      if (problems) {
+        if (!b) { b = document.createElement("span"); b.className = "nav-badge"; hb.appendChild(b); }
+        b.textContent = problems;
+      } else if (b) b.remove();
+    }
   }
 
   function paint() {
@@ -653,9 +908,10 @@
     const info = S.state.info || {};
     const ver = document.getElementById("ver");
     if (ver) ver.textContent = "v" + (info.version || "?");
-    // Don't rebuild the view while the user is typing in a form field:
-    // a live state push would destroy the input, close the mobile keyboard
-    // and erase what was typed. The next push after blur repaints.
+    paintHealth();
+    // Never rebuild the view while the user is typing in a form field: an
+    // SSE state push would destroy the focused input and eat the keystrokes
+    // (upstream fix 8125b7b). The next paint after blur redraws the view.
     const ae = document.activeElement;
     if (ae && main.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
     if (S.view === "dashboard") viewDashboard(main);
@@ -686,8 +942,53 @@
     const step = pts.length > 1 ? w / (pts.length - 1) : w;
     const path = pts.map((v, i) => `${i === 0 ? "M" : "L"}${(i * step).toFixed(1)},${(h - (v / max) * (h - 6) - 3).toFixed(1)}`).join(" ");
     return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(t("traffic_24h"))}">
-      <path d="${path}" fill="none" stroke="#4cc2ff" stroke-width="2" stroke-linejoin="round"></path>
+      <path d="${path}" fill="none" stroke="#4cc38a" stroke-width="2" stroke-linejoin="round"></path>
     </svg>`;
+  }
+
+  // BackPack-style segmented bar: filled segments in light grey/white,
+  // the rest dim. cls "hot"/"over" colours the filled part.
+  function segBar(pct, n, cls) {
+    const segs = n || 24;
+    const on = Math.round(Math.max(0, Math.min(100, pct)) / 100 * segs);
+    let out = "";
+    for (let i = 0; i < segs; i++) out += `<i class="${i < on ? "on " + (cls || "") : ""}"></i>`;
+    return `<div class="segbar" role="img" aria-label="${Math.round(pct)}%">${out}</div>`;
+  }
+
+  // Vertical traffic bars (BackPack download/upload cards): one bar per
+  // usage bucket, the tallest highlighted.
+  function vbars(values) {
+    const vals = (values || []).slice(-22);
+    if (!vals.length) return "";
+    const max = Math.max(...vals, 1);
+    return `<div class="vbars">${vals.map((v) => `<i class="${v >= max * 0.999 ? "hot" : ""}" style="height:${Math.max(4, Math.round((v / max) * 100))}%"></i>`).join("")}</div>`;
+  }
+
+  // Green RTT sparkline for a tunnel card, drawn from the client-side ring
+  // buffer (see ingestState). A single reading draws flat; no history at
+  // all draws the BackPack "no ping" flat line at the bottom.
+  function rttSparkline(id, rtt, state) {
+    const hist = (rttHist[id] || []).slice();
+    if (!hist.length && !rtt) {
+      return `<div class="rtt-spark flat"><svg class="rtt-spark-svg" viewBox="0 0 220 64" preserveAspectRatio="none" role="img" aria-label="${esc(t("no_ping"))}"><path d="M0,58 L220,58" fill="none" stroke="#565c63" stroke-width="2"/></svg></div>`;
+    }
+    const pts = hist.length ? hist : [rtt];
+    if (pts.length === 1) pts.push(pts[0]);
+    const w = 220, h = 64;
+    const min = Math.min(...pts), max = Math.max(...pts);
+    const span = Math.max(max - min, 1);
+    const step = w / (pts.length - 1);
+    const coords = pts.map((v, i) => [i * step, h - 8 - ((v - min) / span) * (h - 18)]);
+    const line = coords.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    const area = `${line} L${w},${h} L0,${h} Z`;
+    const up = state === "up";
+    const col = up ? "#4cc38a" : "#565c63";
+    const fill = up ? "rgba(76,195,138,.13)" : "rgba(120,125,130,.10)";
+    return `<div class="rtt-spark"><svg class="rtt-spark-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(t("rtt"))}">
+      <path d="${area}" fill="${fill}" stroke="none"></path>
+      <path d="${line}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>
+    </svg></div>`;
   }
 
   function viewDashboard(main) {
@@ -697,36 +998,56 @@
     const online = servers.filter((s) => s.online).length;
     const up = tunnels.filter((x) => x.status && x.status.state === "up").length;
     const usage = st.usage || {};
+    const problems = countProblems();
+    const srvCls = !servers.length ? "sc-neutral" : online === servers.length ? "sc-ok" : online === 0 ? "sc-err" : "sc-warn";
+    const tunCls = !tunnels.length ? "sc-neutral" : up === tunnels.length ? "sc-ok" : up === 0 ? "sc-err" : "sc-warn";
+    const prbCls = problems ? "sc-err" : "sc-ok";
+    const upPct = tunnels.length ? Math.round((up / tunnels.length) * 100) : 0;
+    const seriesVals = (usage.series || []).map((p) => (Number(p.tx) || 0) + (Number(p.rx) || 0));
+    const peakBucket = seriesVals.length ? Math.max(...seriesVals) : 0;
 
     main.innerHTML = `
-      <div class="grid cols-3">
-        <div class="card stat">
-          <span class="label">${esc(t("servers_total"))}</span>
-          <span class="value">${servers.length}</span>
-          <span class="sub">${online} ${esc(t("online"))}</span>
+      <div class="grid stats">
+        <div class="card stat-card ${srvCls}" data-goto="servers" role="button" tabindex="0">
+          <div class="stat-top"><span class="stat-ico">${icon("servers")}</span><span class="label">${esc(t("servers_total"))}</span></div>
+          <span class="value num">${servers.length}</span>
+          <span class="sub"><span class="dot"></span>${online} ${esc(t("online"))}</span>
         </div>
-        <div class="card stat">
-          <span class="label">${esc(t("tunnels_up"))}</span>
-          <span class="value">${up} / ${tunnels.length}</span>
+        <div class="card stat-card ${tunCls}" data-goto="tunnels" role="button" tabindex="0">
+          <div class="stat-top"><span class="stat-ico">${icon("tunnels")}</span><span class="label">${esc(t("tunnels_up"))}</span></div>
+          <span class="value num">${up}<small> / ${tunnels.length}</small></span>
           <span class="sub">${esc(t("uptime"))}: ${Math.floor((st.info && st.info.uptime_sec || 0) / 60)}m</span>
+          ${segBar(upPct, 24, up === tunnels.length ? "" : up === 0 ? "over" : "hot")}
         </div>
-        <div class="card stat">
-          <span class="label">${esc(t("today_tx"))} / ${esc(t("today_rx"))}</span>
-          <span class="value" dir="ltr">${bytes(usage.today_tx)}</span>
-          <span class="sub" dir="ltr">${bytes(usage.today_rx)}</span>
+        <div class="card stat-card sc-ok" data-goto="usage" role="button" tabindex="0">
+          <div class="stat-top"><span class="stat-ico">${icon("usage")}</span><span class="label">${esc(t("today_tx"))} / ${esc(t("today_rx"))}</span></div>
+          <span class="value num" dir="ltr">${bytes(usage.today_tx)}</span>
+          <span class="sub" dir="ltr">↓ ${bytes(usage.today_rx)}</span>
+          ${seriesVals.length ? `<div class="vbars-wrap">${vbars(seriesVals)}</div><span class="sub">${esc(t("best"))} ${bytes(peakBucket)} · ${seriesVals.length} ${esc(t("readings"))}</span>` : ""}
+        </div>
+        <div class="card stat-card ${prbCls}" data-goto="health" role="button" tabindex="0">
+          <div class="stat-top"><span class="stat-ico">${icon("health")}</span><span class="label">${esc(t("problems"))}</span></div>
+          <span class="value num">${problems}</span>
+          <span class="sub"><span class="dot"></span>${problems ? esc(t("problems")) : esc(t("all_ok"))}</span>
         </div>
       </div>
 
-      <section class="card mt">
-        <h2>${esc(t("map"))}</h2>
-        <p class="hint">${esc(t("map_lead"))}</p>
+      <section class="card map-card mt">
+        <div class="map-head"><h2>${esc(t("map"))}</h2><span class="chip ok"><span class="dot"></span>${esc(t("live_now"))}</span><p class="hint">${esc(t("map_lead"))}</p></div>
         ${liveMap(servers, tunnels)}
+        <div class="map-legend">
+          <span><span class="dot up"></span>${esc(t("st_up"))}</span>
+          <span><span class="dot degraded"></span>${esc(t("st_degraded"))}</span>
+          <span><span class="dot down"></span>${esc(t("st_down"))}</span>
+          <span><span class="dot off"></span>${esc(t("legend_unknown"))}</span>
+          <span class="click-hint">${esc(t("map_click_hint"))}</span>
+        </div>
       </section>
 
       <div class="grid cols-2 mt">
         <section class="card">
-          <h2>${esc(t("tunnels"))}</h2>
-          ${tunnelTable(tunnels)}
+          <div class="map-head"><h2>${esc(t("tunnels"))}</h2><button class="btn small" data-goto="tunnels">${esc(t("view_all"))}</button></div>
+          ${tunnelCards(tunnels, true)}
         </section>
         <section class="card">
           <h2>${esc(t("traffic_24h"))}</h2>
@@ -737,41 +1058,73 @@
       </div>`;
 
     wireTunnelActions(main);
+    wireMap(main);
   }
 
-  function tunnelTable(tunnels) {
+  function tunnelCard(x, compact) {
+    const s = x.status || {};
+    const state = s.state || "down";
+    const cardCls = state === "up" ? "is-up" : state === "degraded" || state === "connecting" ? "is-degraded" : "is-down";
+    const routeCls = state === "up" ? "" : state === "degraded" || state === "connecting" ? "degraded" : "down";
+    const used = (Number(x.month_tx) || 0) + (Number(x.month_rx) || 0);
+    const qgb = Number((x.options || {}).quota_gb) || 0;
+    const qbytes = qgb * 1e9;
+    const pct = qbytes > 0 ? Math.min(100, Math.round((used / qbytes) * 100)) : 0;
+    const probs = (x.problems || []).length ? `<div class="err">${esc(x.problems.join(" · "))}</div>` : "";
+    const down = s.down_reason ? `<div class="hint">${esc(t("down_reason"))}: ${esc(s.down_reason)}</div>` : "";
+    const entrySrv = (S.state.servers || []).find((v) => v.id === x.entry) || {};
+    const addr = entrySrv.public_ip || entrySrv.address || "";
+    const upMin = s.since ? Math.max(0, Math.round((Date.now() - new Date(s.since).getTime()) / 60000)) : 0;
+    const totalBytes = (Number(s.tx_bytes) || 0) + (Number(s.rx_bytes) || 0);
+    const badges = `<span class="tp-badge hot">${esc((s.active_transport || x.transport || "").toUpperCase())}</span>`
+      + (x.direction === "reverse"
+        ? `<span class="tp-badge">${esc(t("reverse").toUpperCase())}</span>`
+        : `<span class="tp-badge">${esc(t("direct").toUpperCase())}</span>`);
+    const ports = (x.forwards || []).map((f) => f.listen_port).join(", ");
+    const quota = qbytes > 0
+      ? `<div class="quota-seg">${segBar(pct, 24, pct >= 100 ? "over" : pct >= 80 ? "hot" : "")}<div class="ic-row"><span class="k">${esc(t("quota"))}</span><span class="v num" dir="ltr">${pct}% · ${bytes(used)} / ${bytes(qbytes)}</span></div><div class="ic-row"><span class="k">↓ / ↑</span><span class="v num" dir="ltr">${bytes(x.month_rx)} / ${bytes(x.month_tx)}</span></div></div>`
+      : "";
+    return `<article class="card item-card ${cardCls}">
+      <div class="ic-head">
+        <div class="ic-title">${esc(x.name)}
+          <span class="route ${routeCls}"><span>${esc(serverName(x.entry))}</span><span class="rt"></span><span>${esc(serverName(x.exit))}</span></span>
+        </div>
+        <div class="ic-head-right">
+          ${s.loss_pct != null ? `<span class="loss num" dir="ltr">${Number(s.loss_pct).toFixed(1)}%</span>` : ""}
+          ${badge(state)}
+        </div>
+      </div>
+      <div class="bp-badges">${badges}${ports ? `<span class="bp-ports" dir="ltr">${esc(ports)}</span>` : ""}${state === "up" ? `<span class="live-ind"><span class="dot"></span>${esc(t("live_now"))}</span>` : ""}</div>
+      <div class="bp-lat">
+        <div class="bp-lat-num">
+          <span class="num" dir="ltr">${s.rtt_ms ? Number(s.rtt_ms).toFixed(1) : "—"}<small>${s.rtt_ms ? " ms" : " " + esc(t("no_ping"))}</small></span>
+          <span class="bp-sub" dir="ltr">${bytes(totalBytes)}${upMin ? " · " + esc(t("up_for")) + " " + upMin + "m" : ""}</span>
+          <span class="bp-sub" dir="ltr">${esc(addr)}${addr && x.carrier_port ? " · " : ""}${x.carrier_port ? "port " + x.carrier_port : ""}</span>
+        </div>
+        ${rttSparkline(x.id, s.rtt_ms, state)}
+      </div>
+      ${probs}${down}
+      <div class="ic-rows">
+        <div class="ic-row"><span class="k">${esc(t("transport"))}</span><span class="v">${esc(s.active_transport || x.transport)}${x.direction === "reverse" ? ` (${esc(t("reverse"))})` : ""}</span></div>
+        <div class="ic-row"><span class="k">${esc(t("conns"))}</span><span class="v num">${Number(s.conns) || 0}</span></div>
+        ${compact ? "" : `<div class="ic-row"><span class="k">${esc(t("forwards"))}</span><span class="v" dir="ltr">${esc((x.forwards || []).map((f) => f.listen_port).join(", ")) || "—"}</span></div>
+        <div class="ic-row"><span class="k">${esc(t("today_tx"))} / ${esc(t("today_rx"))}</span><span class="v num" dir="ltr">${bytes(x.today_tx)} / ${bytes(x.today_rx)}</span></div>`}
+      </div>
+      ${quota}
+      <div class="ic-foot">
+        <button class="btn small" data-act="toggle" data-id="${esc(x.id)}">${esc(t("toggle"))}</button>
+        <button class="btn small" data-act="restart" data-id="${esc(x.id)}">${esc(t("restart"))}</button>
+        <button class="btn small" data-act="speed" data-id="${esc(x.id)}">${esc(t("speedtest"))}</button>
+        ${compact ? "" : `<button class="btn small" data-act="rename" data-id="${esc(x.id)}">${esc(t("rename"))}</button>
+        <button class="btn small" data-act="logs" data-id="${esc(x.id)}">${esc(t("logs"))}</button>
+        <button class="btn small danger" data-act="delete" data-id="${esc(x.id)}">${esc(t("remove"))}</button>`}
+      </div>
+    </article>`;
+  }
+
+  function tunnelCards(tunnels, compact) {
     if (!tunnels.length) return `<p class="hint">${esc(t("no_tunnels"))}</p>`;
-    return `<div style="overflow:auto"><table>
-      <thead><tr>
-        <th>${esc(t("name"))}</th><th>${esc(t("state"))}</th><th>${esc(t("transport"))}</th>
-        <th>${esc(t("quota"))}</th><th>${esc(t("rtt"))}</th><th>${esc(t("conns"))}</th><th>${esc(t("actions"))}</th>
-      </tr></thead>
-      <tbody>${tunnels.map((x) => {
-        const s = x.status || {};
-        const used = (Number(x.month_tx) || 0) + (Number(x.month_rx) || 0);
-        const qgb = Number((x.options || {}).quota_gb) || 0;
-        const qbytes = qgb * 1e9;
-        const pct = qbytes > 0 ? Math.min(100, Math.round((used / qbytes) * 100)) : 0;
-        const quotaCell = qbytes > 0
-          ? `<div class="quota"><span dir="ltr">${bytes(used)} / ${qgb} GB</span>
-               <div class="bar"><i style="width:${pct}%" class="${pct >= 100 ? "over" : ""}"></i></div></div>`
-          : "—";
-        return `<tr>
-          <td>${esc(x.name)}<br><span class="hint">${esc(serverName(x.entry))} → ${esc(serverName(x.exit))}</span></td>
-          <td>${badge(s.state || "down")}</td>
-          <td>${esc(s.active_transport || x.transport)}</td>
-          <td>${quotaCell}</td>
-          <td dir="ltr">${s.rtt_ms ? Number(s.rtt_ms).toFixed(1) + " ms" : "—"}</td>
-          <td>${Number(s.conns) || 0}</td>
-          <td><div class="row-actions">
-            <button class="btn small" data-act="toggle" data-id="${esc(x.id)}">${esc(t("toggle"))}</button>
-            <button class="btn small" data-act="restart" data-id="${esc(x.id)}">${esc(t("restart"))}</button>
-            <button class="btn small" data-act="speed" data-id="${esc(x.id)}">${esc(t("speedtest"))}</button>
-            <button class="btn small" data-act="rename" data-id="${esc(x.id)}">${esc(t("rename"))}</button>
-            <button class="btn small" data-act="logs" data-id="${esc(x.id)}">${esc(t("logs"))}</button>
-          </div></td>
-        </tr>`;
-      }).join("")}</tbody></table></div>`;
+    return `<div class="cards">${tunnels.map((x) => tunnelCard(x, compact)).join("")}</div>`;
   }
 
   function eventsList(evs) {
@@ -828,7 +1181,7 @@
   function modal(html) {
     const root = document.getElementById("modal-root");
     root.innerHTML = `<div class="modal-backdrop"><div class="card modal">${html}
-      <div class="mt"><button class="btn" id="modal-close">${esc(t("close"))}</button></div></div></div>`;
+      <div class="modal-foot"><button class="btn" id="modal-close">${esc(t("close"))}</button></div></div></div>`;
     const close = () => { root.innerHTML = ""; };
     document.getElementById("modal-close").addEventListener("click", close);
     root.querySelector(".modal-backdrop").addEventListener("click", (ev) => {
@@ -967,30 +1320,49 @@
 
   // ---- servers ----------------------------------------------------------
 
+  function serverCard(s) {
+    const cpu = Math.round(s.cpu_pct || 0), ram = Math.round(s.ram_pct || 0);
+    return `<article class="card item-card ${s.online ? "is-up" : "is-down"}">
+      <div class="ic-head">
+        <div class="ic-title">${esc(s.name)}
+          <span class="hint">${esc(s.agent_link || "")}</span>
+          <span class="hint" dir="ltr">${esc(s.address)}:${esc(s.agent_port || "")}</span>
+        </div>
+        ${s.online ? `<span class="badge up">${esc(t("online"))}</span>` : `<span class="badge off">—</span>`}
+      </div>
+      <div class="ic-rows">
+        <div class="ic-row"><span class="k">${esc(t("role"))}</span><span class="v">${esc(t("role_" + (s.role || "both")) || s.role)}${s.reverse ? ` · ${esc(t("reverse_short_on"))}` : ""}</span></div>
+        <div class="ic-row"><span class="k">${esc(t("version"))}</span><span class="v" dir="ltr">${esc(s.version || "—")}</span></div>
+        <div class="ic-row"><span class="k">${esc(t("last_seen"))}</span><span class="v">${esc(when(s.last_seen))}</span></div>
+      </div>
+      ${s.online ? `<div class="host-stats">
+        <div class="hs">
+          <div class="hs-top"><span class="hs-num num">${cpu}<small>%</small></span><span class="hs-label">${esc(t("cpu"))}</span></div>
+          ${segBar(cpu, 24, cpu >= 85 ? "over" : cpu >= 60 ? "hot" : "")}
+          <div class="hs-sub">${s.load1 != null ? `${esc(t("load"))} ${Number(s.load1).toFixed(2)}` : s.uptime_sec ? `${esc(t("up_for"))} ${uptimeStr(s.uptime_sec)}` : esc(s.version || "—")}</div>
+        </div>
+        <div class="hs">
+          <div class="hs-top"><span class="hs-num num">${ram}<small>%</small></span><span class="hs-label">${esc(t("ram"))}</span></div>
+          ${segBar(ram, 24, ram >= 85 ? "over" : ram >= 60 ? "hot" : "")}
+          <div class="hs-sub">${s.uptime_sec ? `${esc(t("up_for"))} ${uptimeStr(s.uptime_sec)}` : esc(s.version || "—")}</div>
+        </div>
+      </div>` : ""}
+      <div class="ic-foot">
+        <button class="btn small" data-sact="reverse" data-id="${esc(s.id)}">${esc(t("reverse_agent"))}</button>
+        <button class="btn small" data-sact="reconnect" data-id="${esc(s.id)}">${esc(t("reconnect"))}</button>
+        <button class="btn small" data-sact="enroll" data-id="${esc(s.id)}">${esc(t("install_cmd"))}</button>
+        <button class="btn small" data-sact="rotate" data-id="${esc(s.id)}">${esc(t("rotate"))}</button>
+        <button class="btn small danger" data-sact="delete" data-id="${esc(s.id)}">${esc(t("remove"))}</button>
+      </div>
+    </article>`;
+  }
+
   function viewServers(main) {
     const servers = S.state.servers || [];
     main.innerHTML = `
       <section class="card">
         <h2>${esc(t("nav_servers"))}</h2>
-        ${servers.length ? `<div style="overflow:auto"><table>
-          <thead><tr><th>${esc(t("name"))}</th><th>${esc(t("role"))}</th><th>${esc(t("address"))}</th>
-          <th>${esc(t("state"))}</th><th>${esc(t("cpu"))}</th><th>${esc(t("version"))}</th><th>${esc(t("actions"))}</th></tr></thead>
-          <tbody>${servers.map((s) => `<tr>
-            <td>${esc(s.name)}<br><span class="hint">${esc(s.agent_link || "")}</span><br>
-              <span class="badge ${s.reverse ? "up" : ""}" data-rev="${esc(s.id)}">${esc(t(s.reverse ? "reverse_short_on" : "reverse_short_off"))}</span></td>
-            <td>${esc(t("role_" + (s.role || "both")) || s.role)}</td>
-            <td dir="ltr">${esc(s.address)}:${esc(s.agent_port || "")}</td>
-            <td>${s.online ? `<span class="badge up">${esc(t("online"))}</span>` : `<span class="badge off">—</span>`}<br><span class="hint">${esc(when(s.last_seen))}</span></td>
-            <td dir="ltr">${s.online ? Math.round(s.cpu_pct || 0) + "% / " + Math.round(s.ram_pct || 0) + "%" : "—"}</td>
-            <td dir="ltr">${esc(s.version || "—")}</td>
-            <td><div class="row-actions">
-              <button class="btn small" data-sact="reverse" data-id="${esc(s.id)}">${esc(t("reverse_agent"))}</button>
-              <button class="btn small" data-sact="reconnect" data-id="${esc(s.id)}">${esc(t("reconnect"))}</button>
-              <button class="btn small" data-sact="enroll" data-id="${esc(s.id)}">${esc(t("install_cmd"))}</button>
-              <button class="btn small" data-sact="rotate" data-id="${esc(s.id)}">${esc(t("rotate"))}</button>
-              <button class="btn small danger" data-sact="delete" data-id="${esc(s.id)}">${esc(t("remove"))}</button>
-            </div></td>
-          </tr>`).join("")}</tbody></table></div>` : `<p class="hint">${esc(t("empty_servers"))}</p>`}
+        ${servers.length ? `<div class="cards">${servers.map(serverCard).join("")}</div>` : `<p class="hint">${esc(t("empty_servers"))}</p>`}
       </section>
 
       <section class="card mt">
@@ -1097,31 +1469,7 @@
     main.innerHTML = `
       <section class="card">
         <h2>${esc(t("tunnels"))}</h2>
-        ${tunnels.length ? `<div style="overflow:auto"><table>
-          <thead><tr><th>${esc(t("name"))}</th><th>${esc(t("entry"))} → ${esc(t("exit"))}</th>
-          <th>${esc(t("state"))}</th><th>${esc(t("transport"))}</th><th>${esc(t("carrier_port"))}</th>
-          <th>${esc(t("today_tx"))}</th><th>${esc(t("actions"))}</th></tr></thead>
-          <tbody>${tunnels.map((x) => {
-            const s = x.status || {};
-            const probs = (x.problems || []).length ? `<br><span class="err">${esc(x.problems.join(" · "))}</span>` : "";
-            const down = s.down_reason ? `<br><span class="hint">${esc(t("down_reason"))}: ${esc(s.down_reason)}</span>` : "";
-            return `<tr>
-              <td>${esc(x.name)}${probs}</td>
-              <td>${esc(serverName(x.entry))} → ${esc(serverName(x.exit))}<br><span class="hint">${esc((x.forwards || []).map((f) => f.listen_port).join(", "))}</span></td>
-              <td>${badge(s.state || "down")}${down}</td>
-              <td>${esc(x.transport)}${x.direction === "reverse" ? ` <span class="hint">(${esc(t("reverse"))})</span>` : ""}</td>
-              <td dir="ltr">${esc(x.carrier_port || "—")}</td>
-              <td dir="ltr">${bytes(x.today_tx)} / ${bytes(x.today_rx)}</td>
-              <td><div class="row-actions">
-                <button class="btn small" data-act="toggle" data-id="${esc(x.id)}">${esc(t("toggle"))}</button>
-                <button class="btn small" data-act="restart" data-id="${esc(x.id)}">${esc(t("restart"))}</button>
-                <button class="btn small" data-act="speed" data-id="${esc(x.id)}">${esc(t("speedtest"))}</button>
-                <button class="btn small" data-act="rename" data-id="${esc(x.id)}">${esc(t("rename"))}</button>
-                <button class="btn small" data-act="logs" data-id="${esc(x.id)}">${esc(t("logs"))}</button>
-                <button class="btn small danger" data-act="delete" data-id="${esc(x.id)}">${esc(t("remove"))}</button>
-              </div></td>
-            </tr>`;
-          }).join("")}</tbody></table></div>` : `<p class="hint">${esc(t("no_tunnels"))}</p>`}
+        ${tunnelCards(tunnels, false)}
       </section>
 
       <section class="card mt">
@@ -1261,6 +1609,22 @@
     main.innerHTML = `
       <div class="grid cols-2">
         <section class="card">
+          <h2>${esc(t("appearance"))}</h2>
+          <p class="hint">${esc(t("appearance_hint"))}</p>
+          <div class="row">
+            <label class="field"><span>${esc(t("theme"))}</span>
+              <span class="seg">
+                <button type="button" data-theme-opt="dark">${esc(t("theme_dark"))}</button>
+                <button type="button" data-theme-opt="light">${esc(t("theme_light"))}</button>
+              </span></label>
+            <label class="field"><span>${esc(t("accent"))}</span>
+              <span class="swatches">${ACCENTS.map((a) => `<button type="button" class="swatch" data-accent-opt="${a.id}" style="background:${a.c}" aria-label="${a.id}" aria-pressed="false"></button>`).join("")}</span></label>
+            <label class="field"><span>${esc(t("preset"))}</span>
+              <button type="button" class="btn small preset-btn" data-preset="backpack">${esc(t("preset_backpack"))}</button></label>
+          </div>
+        </section>
+
+        <section class="card">
           <h2>${esc(t("language"))}</h2>
           <form id="lang-form">
             <div class="row">
@@ -1369,6 +1733,8 @@
           <p class="hint" id="upd-status" role="status"></p>
         </section>
       </div>`;
+
+    bindAppearance(main);
 
     const updStatus = () => document.getElementById("upd-status");
     const runUpdateCheck = async () => {
@@ -1549,12 +1915,7 @@
       });
     }
 
-    document.getElementById("logout").addEventListener("click", async () => {
-      try { await api("POST", "/api/logout", {}); } catch { /* ignore */ }
-      S.csrf = "";
-      if (S.es) { S.es.close(); S.es = null; }
-      renderLogin();
-    });
+    document.getElementById("logout").addEventListener("click", () => doLogout());
 
     try {
       const list = await api("GET", "/api/sessions");
@@ -1568,28 +1929,125 @@
   // ---- live map ---------------------------------------------------------
 
   function liveMap(servers, tunnels) {
-    if (!servers.length) return `<p class="hint">${esc(t("empty_servers"))}</p>`;
-    const w = 760, h = 240, pad = 70;
+    if (!servers.length) return `<div class="empty-map">
+      <div class="ghost-float">${GHOST_SVG}</div>
+      <h3>${esc(t("empty_servers_title"))}</h3>
+      <p>${esc(t("empty_servers_lead"))}</p>
+      <button class="btn primary" data-goto="servers">${esc(t("add_server"))}</button>
+    </div>`;
+    const W = 760;
+    const colR = servers.filter((s) => s.role === "entry");
+    const colL = servers.filter((s) => s.role === "exit");
+    const colM = servers.filter((s) => !s.role || s.role === "both");
+    const rows = Math.max(colR.length, colL.length, colM.length, 1);
+    const H = Math.max(240, 84 + rows * 74);
     const pos = new Map();
-    servers.forEach((s, i) => {
-      const x = servers.length === 1 ? w / 2 : pad + (i * (w - pad * 2)) / (servers.length - 1);
-      pos.set(s.id, { x, y: i % 2 ? 150 : 80, s });
-    });
-    const lines = tunnels.map((x) => {
+    const place = (list, x) => {
+      list.forEach((s, i) => {
+        const y = list.length === 1 ? H / 2 : 62 + (i * (H - 124)) / (list.length - 1);
+        pos.set(s.id, { x, y, s });
+      });
+    };
+    place(colR, 648);
+    place(colM, 380);
+    place(colL, 112);
+    const trails = tunnels.map((x) => {
       const a = pos.get(x.entry), b = pos.get(x.exit);
-      if (!a || !b) return "";
+      if (!a || !b || a === b) return "";
       const st = (x.status || {}).state || "down";
-      const cls = st === "up" ? "up" : st === "degraded" || st === "connecting" ? "mid" : "down";
-      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="map-line ${cls}"/>
-        <text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2 - 6}" class="map-label" text-anchor="middle">${esc(x.name)}</text>`;
+      const cls = st === "up" ? "up" : st === "degraded" || st === "connecting" ? "degraded" : st === "stopped" || st === "paused" ? "off" : "down";
+      const d = `M ${a.x} ${a.y} C ${a.x - 110} ${a.y}, ${b.x + 110} ${b.y}, ${b.x} ${b.y}`;
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const pulse = cls === "up"
+        ? `<circle r="3.5" fill="#4cc38a"><animateMotion dur="2.6s" repeatCount="indefinite" path="${d}"/></circle>` : "";
+      return `<path d="${d}" class="map-trail-hit" data-tunnel="${esc(x.id)}"><title>${esc(x.name)}</title></path>`
+        + `<path d="${d}" class="map-trail ${cls}" data-tunnel="${esc(x.id)}"/>${pulse}`
+        + `<text x="${mx}" y="${my - 8}" class="map-label" text-anchor="middle">${esc(x.name)}</text>`;
     }).join("");
-    const nodes = [...pos.values()].map(({ x, y, s }) => `
-      <g class="map-node ${s.online ? "up" : "down"}">
-        <circle cx="${x}" cy="${y}" r="14"/>
-        <text x="${x}" y="${y + 34}" class="map-label" text-anchor="middle">${esc(s.name)}</text>
-      </g>`).join("");
-    return `<svg class="map" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(t("map"))}">
-      ${lines}${nodes}</svg>`;
+    const nodes = [...pos.values()].map(({ x, y, s }) => {
+      const cls = s.online ? "up" : "down";
+      const sub = `${esc(t("role_" + (s.role || "both")) || s.role)} · ${s.online ? Math.round(s.cpu_pct || 0) + "% CPU" : esc(t("st_down"))}`;
+      return `<g class="map-node ${cls}" data-server="${esc(s.id)}">
+        <circle class="node-pulse" cx="${x}" cy="${y}" r="20"/>
+        <circle class="node-ring" cx="${x}" cy="${y}" r="17"/>
+        <g stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round">
+          <rect x="${x - 6}" y="${y - 8}" width="12" height="16" rx="2"/>
+          <path d="M ${x - 3} ${y - 3} h 6 M ${x - 3} ${y + 1} h 6 M ${x - 3} ${y + 5} h 4"/>
+        </g>
+        <text x="${x}" y="${y + 34}" text-anchor="middle">${esc(s.name)}</text>
+        <text x="${x}" y="${y + 48}" class="node-sub" text-anchor="middle">${sub}</text>
+      </g>`;
+    }).join("");
+    const callout = tunnels.length ? "" : `<div class="map-callout"><span>${esc(t("empty_tunnels_lead"))}</span><button class="btn primary" data-goto="tunnels">${esc(t("create_tunnel"))}</button></div>`;
+    return `<div class="map-wrap"><svg class="map" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("map"))}">
+      <defs>
+        <linearGradient id="mapGradUp" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#37c978"/><stop offset="1" stop-color="#4cc38a"/>
+        </linearGradient>
+        <linearGradient id="mapGradMid" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#e5a33d"/>
+        </linearGradient>
+      </defs>
+      ${trails}${nodes}</svg></div>${callout}`;
+  }
+
+  function wireMap(root) {
+    root.querySelectorAll("[data-tunnel]").forEach((el) => el.addEventListener("click", () => showTunnelDetail(el.dataset.tunnel)));
+    root.querySelectorAll("[data-server]").forEach((el) => el.addEventListener("click", () => showServer(el.dataset.server)));
+  }
+
+  function showTunnelDetail(id) {
+    const x = (S.state.tunnels || []).find((v) => v.id === id);
+    if (!x) return;
+    const s = x.status || {};
+    const close = modal(`<h2>${esc(t("tunnel_detail"))} · ${esc(x.name)}</h2>
+      <div>${badge(s.state || "down")}</div>
+      ${rttSparkline(x.id, s.rtt_ms, s.state || "down")}
+      <div class="detail-rows">
+        <div class="dr"><span class="k">${esc(t("entry"))} → ${esc(t("exit"))}</span><span class="v">${esc(serverName(x.entry))} → ${esc(serverName(x.exit))}</span></div>
+        <div class="dr"><span class="k">${esc(t("transport"))}</span><span class="v">${esc(s.active_transport || x.transport)}${x.direction === "reverse" ? ` (${esc(t("reverse"))})` : ""}</span></div>
+        <div class="dr"><span class="k">${esc(t("rtt"))} / ${esc(t("loss"))}</span><span class="v num" dir="ltr">${s.rtt_ms ? Number(s.rtt_ms).toFixed(1) + " ms" : "—"} / ${s.loss_pct != null ? Number(s.loss_pct).toFixed(1) + "%" : "—"}</span></div>
+        <div class="dr"><span class="k">${esc(t("conns"))}</span><span class="v num">${Number(s.conns) || 0}</span></div>
+        <div class="dr"><span class="k">${esc(t("forwards"))}</span><span class="v" dir="ltr">${esc((x.forwards || []).map((f) => f.listen_port + "/" + (f.protocol || "tcp")).join(", ")) || "—"}</span></div>
+        ${s.down_reason ? `<div class="dr"><span class="k">${esc(t("down_reason"))}</span><span class="v err">${esc(s.down_reason)}</span></div>` : ""}
+      </div>
+      <div class="row-actions">
+        <button class="btn primary" id="td-speed">${esc(t("speedtest"))}</button>
+        <button class="btn" id="td-restart">${esc(t("restart"))}</button>
+        <button class="btn" id="td-logs">${esc(t("logs"))}</button>
+      </div>`);
+    document.getElementById("td-speed").addEventListener("click", () => { S.preset = id; S.view = "speedtest"; close(); paint(); });
+    document.getElementById("td-restart").addEventListener("click", async () => {
+      try { await api("POST", `/api/tunnels/${encodeURIComponent(id)}/restart`, {}); await refresh(); } catch (e) { toast(e.message, "error"); }
+      close();
+    });
+    document.getElementById("td-logs").addEventListener("click", () => { close(); showLogs(id); });
+  }
+
+  function showServer(id) {
+    const sv = (S.state.servers || []).find((v) => v.id === id);
+    if (!sv) return;
+    const tuns = (S.state.tunnels || []).filter((x) => x.entry === id || x.exit === id);
+    const close = modal(`<h2>${esc(t("server_summary"))} · ${esc(sv.name)}</h2>
+      <div>${sv.online ? `<span class="badge up">${esc(t("online"))}</span>` : `<span class="badge off">—</span>`} <span class="badge">${esc(t("role_" + (sv.role || "both")) || sv.role)}</span>${sv.reverse ? ` <span class="badge up">${esc(t("reverse_short_on"))}</span>` : ""}</div>
+      <div class="detail-rows">
+        <div class="dr"><span class="k">${esc(t("address"))}</span><span class="v" dir="ltr">${esc(sv.address)}:${esc(sv.agent_port || "")}</span></div>
+        <div class="dr"><span class="k">${esc(t("cpu"))} / ${esc(t("ram"))}</span><span class="v num" dir="ltr">${sv.online ? Math.round(sv.cpu_pct || 0) + "% / " + Math.round(sv.ram_pct || 0) + "%" : "—"}</span></div>
+        <div class="dr"><span class="k">${esc(t("version"))}</span><span class="v" dir="ltr">${esc(sv.version || "—")}</span></div>
+        <div class="dr"><span class="k">${esc(t("last_seen"))}</span><span class="v">${esc(when(sv.last_seen))}</span></div>
+        <div class="dr"><span class="k">${esc(t("tunnels"))}</span><span class="v">${tuns.length ? esc(tuns.map((x) => x.name).join(", ")) : "—"}</span></div>
+      </div>
+      <div class="row-actions">
+        <button class="btn primary" id="sv-go">${esc(t("nav_servers"))}</button>
+        <button class="btn" id="sv-enroll">${esc(t("install_cmd"))}</button>
+      </div>`);
+    document.getElementById("sv-go").addEventListener("click", () => { S.view = "servers"; close(); paint(); });
+    document.getElementById("sv-enroll").addEventListener("click", async () => {
+      try {
+        const r = await api("POST", `/api/servers/${encodeURIComponent(id)}/enroll`, {});
+        modal(`<h2>${esc(t("install_cmd"))}</h2><pre id="cmd">${esc(r.install || "")}</pre>`);
+      } catch (e) { toast(e.message, "error"); }
+    });
   }
 
   // ---- networks ---------------------------------------------------------
