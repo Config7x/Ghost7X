@@ -19,13 +19,14 @@ func ControlPath(stateDir string) string {
 }
 
 type controlReq struct {
-	Cmd     string `json:"cmd"`
-	Tunnel  string `json:"tunnel,omitempty"`
-	Host    string `json:"host,omitempty"`
-	Port    int    `json:"port,omitempty"`
-	Count   int    `json:"count,omitempty"`
-	Streams int    `json:"streams,omitempty"`
-	Seconds int    `json:"seconds,omitempty"`
+	Cmd       string `json:"cmd"`
+	Tunnel    string `json:"tunnel,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	Count     int    `json:"count,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	Streams   int    `json:"streams,omitempty"`
+	Seconds   int    `json:"seconds,omitempty"`
 }
 
 type controlResp struct {
@@ -92,7 +93,7 @@ func dispatchControl(m *Manager, req controlReq) controlResp {
 		}
 		return controlResp{OK: true, Output: out}
 	case "linktest":
-		out, err := m.LinkTest(ctx, req.Host, req.Port, req.Count)
+		out, err := m.LinkTest(ctx, req.Host, req.Port, req.Count, req.Transport)
 		if err != nil {
 			return controlResp{Error: err.Error()}
 		}
