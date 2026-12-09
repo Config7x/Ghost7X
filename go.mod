@@ -3,7 +3,7 @@ module ghost7x
 go 1.26.2
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/hashicorp/yamux v0.1.2
 	github.com/quic-go/quic-go v0.66.0
 	github.com/refraction-networking/utls v1.8.2
